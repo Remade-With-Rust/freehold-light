@@ -14,6 +14,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+rusty_alloc-api = { workspace = true }
 lightcraft-engine = { workspace = true }
 lightcraft-denoise = { workspace = true }
 lightcraft-sysmem = { workspace = true }

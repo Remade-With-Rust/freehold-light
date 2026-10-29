@@ -117,6 +117,12 @@ USAGE:
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
+/// The process allocator outside heap profiling: rusty_alloc (Remade With Rust), pure Rust. A double
+/// free aborts instead of handing one block to two owners.
+#[cfg(not(feature = "dhat-heap"))]
+#[global_allocator]
+static ALLOC: rusty_alloc_api::RustyAlloc = rusty_alloc_api::RustyAlloc;
+
 /// Why `--library DIR` can't be opened; for a library open in another program, how to work with
 /// that one instead (issue #99).
 /// Print the open library's warnings (an unlockable library, damaged settings files) on stderr:
