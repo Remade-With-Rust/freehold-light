@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
+use lightcraft_engine::control_auth;
 use lightcraft_ui_egui::ControlRequest;
 use serde_json::{Value, json};
 
@@ -22,6 +23,24 @@ use serde_json::{Value, json};
 pub const MAX_LINE: usize = 4 * 1024 * 1024;
 /// Connections served at once; further ones get an error line and are closed.
 pub const MAX_CONNECTIONS: usize = 16;
+
+/// The secret of this run (Freehold): the one given in the token variable, else 256 random bits from
+/// the operating system, written to a file only this user can read.
+fn make_token(port: u16) -> std::io::Result<String> {
+    let chosen = std::env::var(control_auth::TOKEN_ENV).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    if let Some(token) = chosen {
+        if token.len() < control_auth::MIN_TOKEN_LEN {
+            return Err(std::io::Error::other(format!("{} must have at least {} characters", control_auth::TOKEN_ENV, control_auth::MIN_TOKEN_LEN)));
+        }
+        return Ok(token);
+    }
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(format!("no random numbers for the control token: {e}")))?;
+    let token = control_auth::hex(&bytes);
+    let path = control_auth::write_token_file(port, &token)?;
+    log::info!("the control token is in {}", path.display());
+    Ok(token)
+}
 
 pub fn start(port: u16, ctx: egui::Context) -> Receiver<ControlRequest> {
     let (tx, rx) = channel::<ControlRequest>();
@@ -32,25 +51,83 @@ pub fn start(port: u16, ctx: egui::Context) -> Receiver<ControlRequest> {
             return rx;
         }
     };
+    // Freehold: no token, no server.
+    let token: Arc<str> = match make_token(listener.local_addr().map_or(port, |a| a.port())) {
+        Ok(token) => token.into(),
+        Err(e) => {
+            log::error!("control server not started, as it has no token: {e}");
+            return rx;
+        }
+    };
     log::info!("control server listening on 127.0.0.1:{port}");
-    std::thread::spawn(move || accept_loop(listener, tx, ctx));
+    std::thread::spawn(move || accept_loop_with(listener, tx, ctx, Some(token)));
     rx
 }
 
-fn accept_loop(listener: TcpListener, tx: Sender<ControlRequest>, ctx: egui::Context) {
+/// Accept connections; every one's first line is checked against `token` (Freehold).
+fn accept_loop_with(listener: TcpListener, tx: Sender<ControlRequest>, ctx: egui::Context, token: Option<Arc<str>>) {
     let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
-        let _ = spawn_connection(stream, tx.clone(), ctx.clone(), Arc::clone(&open), IDLE_TIMEOUT);
+        let _ = spawn_connection_with(stream, tx.clone(), ctx.clone(), Arc::clone(&open), IDLE_TIMEOUT, token.clone());
     }
 }
 
-/// Admit and serve one connection, releasing its slot when serving ends.
+/// Upstream's tests, which aren't about the handshake.
+#[cfg(test)]
 fn spawn_connection(
+    stream: TcpStream,
+    tx: Sender<ControlRequest>,
+    ctx: egui::Context,
+    open: Arc<AtomicUsize>,
+    idle_timeout: Duration,
+) -> Option<std::thread::JoinHandle<()>> {
+    spawn_connection_with(stream, tx, ctx, open, idle_timeout, None)
+}
+
+/// Read a connection's first line, at most [`control_auth::MAX_AUTH_LINE`] bytes, a byte at a time (so
+/// nothing after it is taken from the socket before the token is checked), within `wait` (Freehold).
+fn first_line(stream: &TcpStream, wait: Duration) -> Vec<u8> {
+    let mut line = Vec::new();
+    if stream.set_read_timeout(Some(wait)).is_err() {
+        return line;
+    }
+    let mut reader = stream;
+    let mut byte = [0u8; 1];
+    while line.len() < control_auth::MAX_AUTH_LINE {
+        match reader.read(&mut byte) {
+            Ok(1) if byte[0] == b'\n' => break,
+            Ok(1) => line.push(byte[0]),
+            _ => break,
+        }
+    }
+    line
+}
+
+/// The handshake (Freehold): `true` when `token` is `None` or the first line carries it. Either way the
+/// answer is written; a refused peer's further lines are drained and the connection closed.
+fn authenticate(stream: &TcpStream, token: Option<&str>, idle_timeout: Duration) -> bool {
+    let Some(token) = token else { return true };
+    let first = first_line(stream, idle_timeout);
+    let answer = control_auth::check_first_line(&String::from_utf8_lossy(&first), token);
+    let ok = answer.is_ok();
+    let mut out = stream;
+    if writeln!(out, "{}", answer.unwrap_or_else(|refused| refused)).and_then(|()| out.flush()).is_err() {
+        return false;
+    }
+    if !ok {
+        close_gracefully(stream);
+    }
+    ok
+}
+
+/// Admit and serve one connection, releasing its slot when serving ends.
+fn spawn_connection_with(
     mut stream: TcpStream,
     tx: Sender<ControlRequest>,
     ctx: egui::Context,
     open: Arc<AtomicUsize>,
     idle_timeout: Duration,
+    token: Option<Arc<str>>,
 ) -> Option<std::thread::JoinHandle<()>> {
     if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
         open.fetch_sub(1, Ordering::SeqCst);
@@ -58,7 +135,9 @@ fn spawn_connection(
         return None;
     }
     Some(std::thread::spawn(move || {
-        serve(stream, &tx, &ctx, idle_timeout);
+        if authenticate(&stream, token.as_deref(), idle_timeout) {
+            serve(stream, &tx, &ctx, idle_timeout);
+        }
         open.fetch_sub(1, Ordering::SeqCst);
     }))
 }
@@ -611,5 +690,57 @@ mod tests {
         }
         let drained = server.join().unwrap();
         assert!(drained < DRAIN_TIME + Duration::from_secs(1), "drained for {drained:?}");
+    }
+}
+
+#[cfg(test)]
+mod freehold_tests {
+    use super::*;
+
+    /// The whole server with a real token, and a stand-in UI that counts what reaches it.
+    fn serve_locked() -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = channel::<ControlRequest>();
+        let reached = Arc::new(AtomicUsize::new(0));
+        let count = reached.clone();
+        std::thread::spawn(move || {
+            for req in rx {
+                count.fetch_add(1, Ordering::SeqCst);
+                let _ = req.reply.send(json!({"ok": true, "result": {"method": req.method}}));
+            }
+        });
+        std::thread::spawn(move || accept_loop_with(listener, tx, egui::Context::default(), Some(Arc::from("the right token, long enough"))));
+        (addr, reached)
+    }
+
+    /// Sends `lines`; returns each reply line until the server closes or stops answering.
+    fn talk(addr: std::net::SocketAddr, lines: &str) -> Vec<String> {
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        c.write_all(lines.as_bytes()).unwrap();
+        c.shutdown(std::net::Shutdown::Write).unwrap();
+        BufReader::new(c).lines().map_while(Result::ok).collect()
+    }
+
+    #[test]
+    fn only_the_right_token_reaches_the_app() {
+        let (addr, reached) = serve_locked();
+        let ping = "{\"id\":1,\"method\":\"engine.commands\"}\n";
+        for (what, first) in [
+            ("no token", String::new()),
+            ("wrong token", "{\"id\":0,\"method\":\"auth\",\"params\":{\"token\":\"wrong\"}}\n".to_string()),
+            ("a web page's POST", "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\n\r\n".to_string()),
+        ] {
+            let replies = talk(addr, &format!("{first}{ping}"));
+            assert_eq!(replies.len(), 1, "{what}: {replies:?}");
+            assert!(replies[0].contains("authentication required"), "{what}: {replies:?}");
+            assert_eq!(reached.load(Ordering::SeqCst), 0, "{what} reached the app");
+        }
+        let right = "{\"id\":0,\"method\":\"auth\",\"params\":{\"token\":\"the right token, long enough\"}}\n";
+        let replies = talk(addr, &format!("{right}{ping}"));
+        assert!(replies[0].contains("\"authenticated\":true"), "{replies:?}");
+        assert!(replies[1].contains("engine.commands"), "{replies:?}");
+        assert_eq!(reached.load(Ordering::SeqCst), 1, "the same request gets through with the right token");
     }
 }

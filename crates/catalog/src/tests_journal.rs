@@ -320,7 +320,7 @@ fn streamed_snapshot_keeps_the_on_disk_format() {
     assert_eq!(c.to_snapshot(), full.to_snapshot());
     j.snapshot(&c).unwrap();
     let legacy = format!(
-        "{{\"format\":\"lightcraft-catalog\",\"version\":{},\"seq\":{},\"catalog\":{}}}\n",
+        "{{\"format\":\"freehold-light-catalog\",\"version\":{},\"seq\":{},\"catalog\":{}}}\n",
         crate::journal::VERSION,
         j.seq(),
         c.to_snapshot()

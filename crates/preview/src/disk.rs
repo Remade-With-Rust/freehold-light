@@ -64,7 +64,7 @@ const DROPPINGS: [&str; 3] = [".DS_Store", "desktop.ini", "Thumbs.db"];
 /// Directory Tagging Specification: the first line is the signature).
 pub const TAG: &str = "CACHEDIR.TAG";
 const TAG_TEXT: &str = "Signature: 8a477f597d28d172789f06886806bc55\n\
-# This folder holds LightCraft's thumbnail cache. It is safe to delete: LightCraft renders what it needs again.\n\
+# This folder holds Freehold Light's thumbnail cache. It is safe to delete: Freehold Light renders what it needs again.\n\
 # See https://bford.info/cachedir/\n";
 
 pub struct DiskCache {

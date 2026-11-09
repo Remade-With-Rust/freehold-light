@@ -90,7 +90,7 @@ fn print_commands_chain_into_a_picture_package_pdf() {
 }
 
 fn tmp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("lightcraft-cli-test-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("freehold-light-cli-test-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d.join(name)
 }
@@ -1000,7 +1000,7 @@ fn a_library_open_in_another_process_is_refused() {
     }
     let (ok, _, stderr) = run_cli(&["--library", lib_s, "library.info"], None);
     assert!(!ok);
-    assert!(stderr.contains("already open in lightcraft-cli") && stderr.contains(&format!("process {}", holder.id())), "{stderr}");
+    assert!(stderr.contains("already open in freehold-light-cli") && stderr.contains(&format!("process {}", holder.id())), "{stderr}");
     assert!(stderr.contains("mcp --connect"), "{stderr}");
 
     drop(holder.stdin.take()); // EOF: the server exits and lets go of the library
@@ -1111,7 +1111,7 @@ fn snapshot_leaves_desktop_gpu_preferences_untouched() {
     session.open_library(&library, true).unwrap();
     drop(session);
     let config = dir.join("config");
-    let app_config = config.join("lightcraft");
+    let app_config = config.join("freehold-light");
     std::fs::create_dir_all(&app_config).unwrap();
     let ui_path = app_config.join("ui.json");
     let mut ui = lightcraft_ui_egui::UiState::default();

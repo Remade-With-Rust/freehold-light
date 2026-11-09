@@ -219,7 +219,7 @@ fn templates_save_apply_and_delete_from_the_dialog() {
 fn templates_export_and_import_from_the_dialog() {
     let dir = std::env::temp_dir().join(format!("lightcraft-ui-print-templates-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("Sheet 5x6.lcprint").to_string_lossy().to_string();
+    let file = dir.join("Sheet 5x6.free-light-print").to_string_lossy().to_string();
     let suggested = Arc::new(Mutex::new(Vec::<String>::new()));
     let names = suggested.clone();
     let (save_to, pick) = (file.clone(), file.clone());
@@ -238,7 +238,7 @@ fn templates_export_and_import_from_the_dialog() {
     h.app.ui.print.template_name = "Sheet 5x6".into();
     click(&mut h, "button:printSaveTemplate");
     click(&mut h, "button:printTemplateExport-0");
-    assert_eq!(*suggested.lock().unwrap(), vec!["Sheet 5x6.lcprint".to_string()]);
+    assert_eq!(*suggested.lock().unwrap(), vec!["Sheet 5x6.free-light-print".to_string()]);
     assert!(std::path::Path::new(&file).is_file());
     click(&mut h, "button:printTemplateImport");
     let names: Vec<&str> = h.app.session.print_templates.iter().map(|t| t.name.as_str()).collect();

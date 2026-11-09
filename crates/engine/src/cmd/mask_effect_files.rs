@@ -16,9 +16,11 @@ use crate::preset_import::{Lua, group_from_dir, parse_lua, read_zip};
 use crate::{Result, Session};
 
 /// File extension of exported effect presets (JSON).
-pub const EFFECT_EXT: &str = "lceffect";
+pub const EFFECT_EXT: &str = "free-light-effect";
+/// The extension the old app saved effect presets under. Still read; never written.
+pub const OLD_EFFECT_EXT: &str = "lceffect";
 /// `format` tag of an exported effect-preset file.
-const FILE_FORMAT: &str = "lightcraft.maskEffects";
+const FILE_FORMAT: &str = "freehold-light.maskEffects";
 /// The Lua `type` of a Lightroom local adjustment preset.
 const LR_LOCAL_TYPE: &str = "LocalizedAdjustmentPreset";
 /// Larger files aren't presets (or bundles of them).
@@ -233,7 +235,7 @@ pub fn parse_bytes(name: &str, bytes: &[u8]) -> Option<Parsed> {
             let text = String::from_utf8_lossy(bytes);
             is_local_xmp(&text).then(|| parse_local_xmp(&text, &stem).map(|e| vec![e]))
         }
-        EFFECT_EXT => Some(parse_file(bytes).map(|v| v.into_iter().map(|e| (e, Vec::new())).collect())),
+        EFFECT_EXT | OLD_EFFECT_EXT => Some(parse_file(bytes).map(|v| v.into_iter().map(|e| (e, Vec::new())).collect())),
         _ => None,
     }
 }
@@ -310,7 +312,7 @@ pub fn found_in(file: &str, bytes: &[u8], dir_group: Option<String>, out: &mut V
 }
 
 fn push(out: &mut Vec<Found>, list: Vec<(MaskEffect, Vec<String>)>, file: &str, dir: String, dir_group: Option<String>, name: &str) {
-    let named = ext_of(name) == EFFECT_EXT;
+    let named = ext_of(name) == EFFECT_EXT || ext_of(name) == OLD_EFFECT_EXT;
     for (effect, unmapped) in list {
         let has_group = named || !effect.group.is_empty();
         out.push(Found { effect, unmapped, file: file.to_string(), dir: dir.clone(), dir_group: dir_group.clone(), has_group });
@@ -416,7 +418,7 @@ fn effect_files(paths: &[String]) -> Vec<(String, Option<String>, bool)> {
                 if depth < 8 {
                     walk(&p, base, depth + 1, out);
                 }
-            } else if p.extension().is_some_and(|e| ["lrtemplate", EFFECT_EXT, "xmp", "zip"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+            } else if p.extension().is_some_and(|e| ["lrtemplate", EFFECT_EXT, OLD_EFFECT_EXT, "xmp", "zip"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
                 let rel = p.parent().and_then(|d| d.strip_prefix(base).ok()).map(|d| d.to_string_lossy().to_string());
                 out.push((p.to_string_lossy().to_string(), rel.and_then(|d| effect_group_from_dir(&d)), false));
             }

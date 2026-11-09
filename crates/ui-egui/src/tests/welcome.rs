@@ -73,7 +73,7 @@ fn the_web_tour_omits_the_desktop_only_mcp_page() {
     assert_eq!(web, &all[..all.len() - 1], "the web tour drops the last page");
     // the dropped page is the desktop-only one: its opening names the launch flow
     let (_, _, opening) = all.last().unwrap();
-    assert!(opening.contains("--control 7980") && opening.contains("lightcraft-cli"), "{opening}");
+    assert!(opening.contains("--control 7980") && opening.contains("freehold-light-cli"), "{opening}");
 }
 
 /// The first frame decides the launch dialog, but records nothing until the dialog is presented:

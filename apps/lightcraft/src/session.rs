@@ -114,7 +114,7 @@ pub(crate) fn services(cc: &eframe::CreationContext<'_>, log_file: Option<&std::
                 .set_title(lightcraft_ui_egui::i18n::tr("Import Presets"))
                 .add_filter_nocase(
                     lightcraft_ui_egui::i18n::tr("Presets & Profiles"),
-                    &["lcpreset", "xmp", "lrtemplate", "zip", "dng", "lmp", "mplumpack", "cube"],
+                    &["free-light-preset", "lcpreset", "xmp", "lrtemplate", "zip", "dng", "lmp", "mplumpack", "cube", "free-light-effect", "lceffect"],
                 )
                 .pick_files()
                 .unwrap_or_default()
@@ -162,7 +162,7 @@ pub(crate) fn services(cc: &eframe::CreationContext<'_>, log_file: Option<&std::
         save_preset_file: Some(Box::new(|name: &str| {
             file_dialog()
                 .set_title(lightcraft_ui_egui::i18n::tr("Export Presets"))
-                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("LightCraft Preset"), &["lcpreset"])
+                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Freehold Light Preset"), &["free-light-preset"])
                 .set_file_name(name)
                 .save_file()
                 .map(|p| p.to_string_lossy().to_string())
@@ -186,7 +186,7 @@ pub(crate) fn services(cc: &eframe::CreationContext<'_>, log_file: Option<&std::
         pick_curve_preset_files: Some(Box::new(|| {
             file_dialog()
                 .set_title(lightcraft_ui_egui::i18n::tr("Import Point Curve Presets"))
-                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Point Curve Presets"), &["lccurve", "json"])
+                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Point Curve Presets"), &["free-light-curve", "lccurve", "json"])
                 .pick_files()
                 .unwrap_or_default()
                 .into_iter()
@@ -196,7 +196,7 @@ pub(crate) fn services(cc: &eframe::CreationContext<'_>, log_file: Option<&std::
         save_curve_preset_file: Some(Box::new(|name: &str| {
             file_dialog()
                 .set_title(lightcraft_ui_egui::i18n::tr("Export Point Curve Presets"))
-                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Point Curve Presets"), &["lccurve"])
+                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Point Curve Presets"), &["free-light-curve"])
                 .set_file_name(name)
                 .save_file()
                 .map(|p| p.to_string_lossy().to_string())
@@ -222,7 +222,7 @@ pub(crate) fn services(cc: &eframe::CreationContext<'_>, log_file: Option<&std::
         pick_print_templates: Some(Box::new(|| {
             file_dialog()
                 .set_title(lightcraft_ui_egui::i18n::tr("Import Print Templates"))
-                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Print Templates"), &[lightcraft_engine::print::template::FILE_EXT])
+                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Print Templates"), &[lightcraft_engine::print::template::FILE_EXT, lightcraft_engine::print::template::OLD_FILE_EXT])
                 .pick_files()
                 .unwrap_or_default()
                 .into_iter()
@@ -232,7 +232,7 @@ pub(crate) fn services(cc: &eframe::CreationContext<'_>, log_file: Option<&std::
         save_print_template: Some(Box::new(|name: &str| {
             file_dialog()
                 .set_title(lightcraft_ui_egui::i18n::tr("Export Print Template"))
-                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Print Templates"), &[lightcraft_engine::print::template::FILE_EXT])
+                .add_filter_nocase(lightcraft_ui_egui::i18n::tr("Print Templates"), &[lightcraft_engine::print::template::FILE_EXT, lightcraft_engine::print::template::OLD_FILE_EXT])
                 .set_file_name(name)
                 .save_file()
                 .map(|p| p.to_string_lossy().to_string())
@@ -261,7 +261,8 @@ pub(crate) fn open_session(in_memory: bool, launch: &Launch, seed_demo: bool) ->
     };
     // lens profiles from the app's own lensfun copy, offered on the first launch (not for a throwaway session)
     if !in_memory {
-        s = s.with_default_lens_database().with_lens_auto_download();
+        // Freehold: read a lens database that is there, never offer to fetch one at start.
+        s = s.with_default_lens_database();
     }
     s.face_models_dir = lightcraft_engine::config::default_face_models_dir();
     s.slide_templates_dir = lightcraft_engine::config::config_dir().map(|d| d.join(lightcraft_engine::slide_template::DIR_NAME));
@@ -308,6 +309,23 @@ fn open_library_session(in_memory: bool, dir: Option<std::path::PathBuf>, rememb
         Err(e) => {
             log::error!("can't open library {}: {e}", dir.display());
             (unopened(), Some(LibraryProblem::new(dir.to_string_lossy(), e.to_string())))
+        }
+    }
+}
+
+#[cfg(test)]
+mod freehold_tests {
+    /// The desktop app opens a library session that will never ask to download the lens database at
+    /// start (Freehold, FH-21): the start policy then says nothing, whatever the saved answer.
+    #[test]
+    fn the_desktop_session_never_offers_a_download_at_start() {
+        let source = include_str!("session.rs");
+        let fn_start = source.find("fn open_session").expect("open_session is where the session is built");
+        let body = &source[fn_start..source[fn_start..].find("\n}\n").map_or(source.len(), |e| fn_start + e)];
+        assert!(!body.contains(concat!(".with_lens_", "auto_download()")), "the desktop session allows the start-up download offer again");
+        for offer in [lightcraft_engine::lensfun_download::Offer::Ask, lightcraft_engine::lensfun_download::Offer::Accepted] {
+            let start = lightcraft_engine::lensfun_download::decide(false, false, Some(std::path::PathBuf::from("lensfun")), false, offer);
+            assert_eq!(start, lightcraft_engine::lensfun_download::Start::Nothing, "{offer:?}");
         }
     }
 }

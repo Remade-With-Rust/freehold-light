@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-default-run = "lightcraft"
+default-run = "freehold-light"
+autobins = false
 
 [lints]
 workspace = true
@@ -20,6 +21,7 @@ heif = ["lightcraft-codecs/heif"]
 [dependencies]
 rusty_alloc-api = { workspace = true }
 lightcraft-engine = { workspace = true, features = ["sam"] }
+getrandom = "0.3"
 lightcraft-sysmem = { workspace = true }
 lightcraft-ui-egui = { workspace = true }
 lightcraft-codecs = { workspace = true }
@@ -62,3 +64,7 @@ craft-update = { workspace = true }
 # the colour profile of the monitor showing the window (`win_screen_profile`)
 lightcraft-wincolor = { workspace = true }
 raw-window-handle = "0.6"
+
+[[bin]]
+name = "freehold-light"
+path = "src/main.rs"
