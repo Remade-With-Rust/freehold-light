@@ -79,8 +79,9 @@ miniz_oxide = "0.9"
 
 # codecs
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "webp"] }
-# Remade With Rust: the house JPEG decoder, a fork of jpeg-decoder 0.3.2, in its place
+# Remade With Rust: the house JPEG decoder (a fork of jpeg-decoder 0.3.2), in place of jpeg-decoder and zune-jpeg
 rusty_jpeg = { version = "0.4.14", default-features = false, features = ["std", "simd"] }
+# tests only: zune-jpeg as an independent decoder of our encoder's files; zune-core for zune-jpegxl's test encoder
 zune-jpeg = { version = "0.5", default-features = false, features = ["std", "x86", "neon"] }
 zune-core = { version = "0.5", default-features = false, features = ["std"] }
 jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }

@@ -477,27 +477,37 @@ const FIRST_HEADER_BYTES: u64 = 4 << 10;
 
 /// A JPEG's (width, height) from its headers (`None`: not a JPEG, or cut short before its frame header).
 pub fn jpeg_dims(bytes: &[u8]) -> Option<(usize, usize)> {
-    use zune_core::bytestream::ZCursor;
-    let mut d = zune_jpeg::JpegDecoder::new(ZCursor::new(bytes));
-    d.decode_headers().ok()?;
-    let info = d.info()?;
-    let (w, h) = (info.width as usize, info.height as usize);
+    let mut d = rusty_jpeg::decode::Decoder::new(bytes);
+    // (reads the markers up to the frame header, as zune-jpeg's `decode_headers` did here)
+    d.read_info().ok()?;
+    let frame = d.frame_header()?;
+    let (w, h) = (usize::from(frame.width), usize::from(frame.height));
     (w > 0 && h > 0).then_some((w, h))
 }
 
-/// Decode a cached thumbnail (see [`encode_jpeg`]).
+/// The most pixels a cached thumbnail may have: zune-jpeg's default limit of 16,384 a side, which
+/// this cache decoded with before rusty_jpeg (the cache writes far smaller pictures).
+const MAX_SIDE: usize = 1 << 14;
+
+/// Decode a cached thumbnail (see [`encode_jpeg`]). A damaged or cut-short file gives what could
+/// be recovered (grey where the data is missing), as zune-jpeg gave it here; only one that can't
+/// be read at all is `None` (and dropped by [`DiskCache::get`]).
 pub fn decode_jpeg(bytes: &[u8]) -> Option<Rgba8> {
-    use zune_core::bytestream::ZCursor;
-    use zune_core::colorspace::ColorSpace;
-    use zune_core::options::DecoderOptions;
-    let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
-    let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), opts);
-    let px = d.decode().ok()?;
-    let info = d.info()?;
-    let (w, h) = (info.width as usize, info.height as usize);
-    if px.len() < w * h * 3 {
+    use rusty_jpeg::decode::{Decoder, PixelFormat};
+    let mut d = Decoder::new(bytes);
+    d.read_info().ok()?;
+    let frame = d.frame_header()?;
+    let (w, h) = (usize::from(frame.width), usize::from(frame.height));
+    if frame.precision != 8 || w > MAX_SIDE || h > MAX_SIDE {
         return None;
     }
-    let data = px.as_chunks::<3>().0.iter().take(w * h).map(|c| [c[0], c[1], c[2], 255]).collect();
-    Some(Rgba8 { width: w, height: h, data })
+    let px = d.decode().ok()?;
+    let data: Vec<[u8; 4]> = match d.info()?.pixel_format {
+        PixelFormat::RGB24 => px.as_chunks::<3>().0.iter().take(w * h).map(|c| [c[0], c[1], c[2], 255]).collect(),
+        // (zune-jpeg wrote greyscale out as RGB here)
+        PixelFormat::L8 => px.iter().take(w * h).map(|&v| [v, v, v, 255]).collect(),
+        // the cache writes neither; zune-jpeg converted CMYK, rusty_jpeg returns it as stored
+        PixelFormat::CMYK32 | PixelFormat::L16 => return None,
+    };
+    (data.len() == w * h).then_some(Rgba8 { width: w, height: h, data })
 }

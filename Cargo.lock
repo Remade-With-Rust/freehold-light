@@ -3936,9 +3936,8 @@ dependencies = [
  "jpeg-encoder",
  "lightcraft-raster",
  "log",
+ "rusty_jpeg",
  "siphasher",
- "zune-core",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -3971,11 +3970,11 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
  "rayon",
+ "rusty_jpeg",
  "serde",
  "sha2",
  "thiserror 2.0.21",
  "zune-core",
- "zune-jpeg",
  "zune-jpegxl",
 ]
 

@@ -320,28 +320,45 @@ fn jxl_chunk_check(src: &[u8], cw: usize, ch: usize, vw: usize, vh: usize, cpp: 
 /// a multi-gigabyte allocation.
 pub(crate) const MAX_JPEG_SAMPLES: usize = 1 << 26;
 
-/// Decode one baseline JPEG chunk to 8-bit samples: (samples, width, height, channels).
+/// Decode one baseline JPEG chunk to 8-bit samples: (samples, width, height, channels), with one
+/// channel for `cpp` 1 and three (RGB) otherwise.
+///
+/// rusty_jpeg in its default mode: a damaged or cut-short tile gives what could be recovered (grey
+/// where data is missing), as zune-jpeg (not strict) gave it here before. Its samples are the
+/// file's components, so they are put in zune-jpeg's output layout: a greyscale JPEG is spread to
+/// RGB for three channels, and a YCbCr one gives its luma for one (zune-jpeg's `Luma` output).
 pub(crate) fn lossy_jpeg(src: &[u8], cpp: usize, max_samples: usize) -> Result<(Vec<u8>, usize, usize, usize)> {
-    use zune_core::bytestream::ZCursor;
-    use zune_core::colorspace::ColorSpace;
-    use zune_core::options::DecoderOptions;
-    let cs = if cpp == 1 { ColorSpace::Luma } else { ColorSpace::RGB };
-    let opts = DecoderOptions::default().set_max_width(1 << 16).set_max_height(1 << 16).set_strict_mode(false).jpeg_set_out_colorspace(cs);
-    let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(src), opts);
+    use rusty_jpeg::decode::{ColorTransform, Decoder};
+    let corrupt = |e: rusty_jpeg::decode::Error| RawError::Corrupt(format!("lossy JPEG tile: {e}"));
+    let mut d = Decoder::new(src);
     // The header is read first: the JPEG's own dimensions, not the enclosing tile's, size every
     // allocation `decode` makes, and they may claim billions of pixels.
-    d.decode_headers().map_err(|e| RawError::Corrupt(format!("lossy JPEG tile: {e}")))?;
-    let info = d.info().ok_or_else(|| RawError::Corrupt("lossy JPEG tile without a header".into()))?;
-    let (w, h) = (info.width as usize, info.height as usize);
+    d.read_info().map_err(corrupt)?;
+    let frame = d.frame_header().ok_or_else(|| RawError::Corrupt("lossy JPEG tile without a header".into()))?;
+    let (w, h) = (frame.width as usize, frame.height as usize);
     let c = if cpp == 1 { 1 } else { 3 };
     let out = w as u64 * h as u64 * c as u64;
     if w == 0 || h == 0 || out > max_samples as u64 {
         return Err(RawError::Corrupt(format!("a lossy JPEG of {w} × {h} × {c} would exceed the {max_samples} output samples allowed")));
     }
-    let px = d.decode().map_err(|e| RawError::Corrupt(format!("lossy JPEG tile: {e}")))?;
-    if px.len() < w * h * c {
+    // 8-bit greyscale or three-component only, as zune-jpeg read them here
+    let jc = usize::from(frame.components);
+    if frame.precision != 8 || !matches!(jc, 1 | 3) {
+        return Err(RawError::Unsupported(format!("lossy JPEG tile of {jc} components at {} bits", frame.precision)));
+    }
+    if c == 1 && jc == 3 {
+        // the stored components unconverted: the first is the luma
+        d.set_color_transform(ColorTransform::None);
+    }
+    let px = d.decode().map_err(corrupt)?;
+    if px.len() < w * h * jc {
         return Err(RawError::Corrupt("lossy JPEG tile: short output".into()));
     }
+    let px = match (jc, c) {
+        (1, 3) => px.iter().take(w * h).flat_map(|&v| [v, v, v]).collect(),
+        (3, 1) => px.as_chunks::<3>().0.iter().take(w * h).map(|p| p[0]).collect(),
+        _ => px,
+    };
     Ok((px, w, h, c))
 }
 
@@ -682,6 +699,44 @@ mod lossy_tests {
         let px = |x: usize, y: usize| &v[(y * 16 + x) * 3..(y * 16 + x) * 3 + 3];
         assert!((px(3, 3)[0] as i32 - 30).abs() <= 3 && (px(3, 3)[2] as i32 - 150).abs() <= 3, "covered rows: {:?}", px(3, 3));
         assert!(px(3, 12).iter().all(|&s| s == 0), "rows below the JPEG stay zero: {:?}", px(3, 12));
+    }
+
+    /// House crate migration (zune-jpeg -> rusty_jpeg): `lossy_jpeg` gives the layout zune-jpeg gave
+    /// (a greyscale JPEG spread to RGB for three channels, a YCbCr one's luma for one), and a tile cut
+    /// short decodes with what is there, as zune-jpeg (not strict) decoded it; a 12-bit JPEG is refused.
+    #[test]
+    fn a_lossy_tile_keeps_zune_jpegs_layouts_and_recovers_a_cut_tile() {
+        let mut grey = Vec::new();
+        jpeg_encoder::Encoder::new(&mut grey, 100).encode(&[77u8; 8 * 8], 8, 8, jpeg_encoder::ColorType::Luma).unwrap();
+        let (px, w, h, c) = lossy_jpeg(&grey, 3, MAX_JPEG_SAMPLES).unwrap();
+        assert_eq!((w, h, c, px.len()), (8, 8, 3, 8 * 8 * 3));
+        assert!(px.iter().all(|&v| v.abs_diff(77) <= 2), "{px:?}");
+        let mut rgb = Vec::new();
+        let flat: Vec<u8> = (0..8 * 8).flat_map(|_| [30u8, 90, 150]).collect();
+        jpeg_encoder::Encoder::new(&mut rgb, 100).encode(&flat, 8, 8, jpeg_encoder::ColorType::Rgb).unwrap();
+        let (px, _, _, c) = lossy_jpeg(&rgb, 1, MAX_JPEG_SAMPLES).unwrap();
+        assert_eq!((c, px.len()), (1, 8 * 8));
+        // luma of (30, 90, 150): 0.299 R + 0.587 G + 0.114 B = 78.9
+        assert!(px.iter().all(|&v| v.abs_diff(79) <= 3), "{px:?}");
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let noisy: Vec<u8> = (0..64 * 64 * 3)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed as u8
+            })
+            .collect();
+        let mut tile = Vec::new();
+        jpeg_encoder::Encoder::new(&mut tile, 90).encode(&noisy, 64, 64, jpeg_encoder::ColorType::Rgb).unwrap();
+        let (px, w, h, c) = lossy_jpeg(&tile[..tile.len() / 2], 3, MAX_JPEG_SAMPLES).expect("a cut tile decodes");
+        assert_eq!((w, h, c, px.len()), (64, 64, 3, 64 * 64 * 3));
+        // a 12-bit JPEG (a frame header claiming 12 bits) is not a lossy DNG tile
+        let sof = grey.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        let mut twelve = grey.clone();
+        twelve[sof + 1] = 0xc1;
+        twelve[sof + 4] = 12;
+        assert!(lossy_jpeg(&twelve, 3, MAX_JPEG_SAMPLES).is_err());
     }
 
     /// A deflated tile is refused when its packed bytes are too few for deflate to have produced

@@ -1,5 +1,5 @@
-//! JPEG: marker parsing (EXIF/XMP/ICC/Adobe/MPF), full decode via `zune-jpeg`, DCT-scaled,
-//! CMYK/YCCK, 12-bit and lossless decode via `rusty_jpeg` (strict), embedded-preview thumbnails.
+//! JPEG: marker parsing (EXIF/XMP/ICC/Adobe/MPF), decode via `rusty_jpeg` (full size, DCT-scaled,
+//! CMYK/YCCK, 12-bit and lossless), embedded-preview thumbnails.
 
 use crate::convert::{Buf, Meta, Model, Raw, check_size, finish};
 use crate::{DecodeOptions, Decoded, Error, Format, Result, Thumbnail, ThumbnailSource, exif};
@@ -305,16 +305,15 @@ pub(crate) fn decode_with_fallback(bytes: &[u8], opts: &DecodeOptions, fallback:
     }
     check_layout(&m)?;
     let scale_to = opts.max_size.filter(|&(mw, mh)| mw > 0 && mh > 0 && (m.width >= mw.saturating_mul(2) || m.height >= mh.saturating_mul(2)));
-    // zune-jpeg handles the common cases fastest; rusty_jpeg (strict, where jpeg-decoder was)
-    // covers DCT scaling, CMYK/YCCK, 12-bit, non-interleaved sequential scans (which zune-jpeg
-    // 0.5 mis-decodes with subsampling) and every lossless (SOF3) file, which zune-jpeg refuses.
+    // One decoder, rusty_jpeg, keeping the two behaviours Light had on damaged files: where it
+    // decoded with zune-jpeg (8-bit greyscale and YCbCr at full size) a damaged or cut-short file
+    // opens with what could be recovered, as zune-jpeg (not strict) opened it; where it decoded
+    // with jpeg-decoder (DCT scaling, CMYK/YCCK, over 8 bits, non-interleaved sequential scans,
+    // every lossless (SOF3) file) such a file is refused, as jpeg-decoder refused it.
     let lossless = m.sof == 0xC3;
     let non_interleaved = matches!(m.sof, 0xC0 | 0xC1) && m.first_scan_components < m.components;
-    let raw = if m.components == 4 || scale_to.is_some() || m.precision > 8 || non_interleaved || lossless {
-        decode_rusty(bytes, scale_to, opts, true)?
-    } else {
-        decode_zune(bytes, &m, opts)?
-    };
+    let strict = m.components == 4 || scale_to.is_some() || m.precision > 8 || non_interleaved || lossless;
+    let raw = decode_rusty(bytes, scale_to, opts, strict)?;
     // A raw container may carry the colour declaration of an otherwise untagged preview.
     // Apply it before linearization/resizing; existing JPEG metadata always wins.
     let hint = fallback
@@ -322,32 +321,6 @@ pub(crate) fn decode_with_fallback(bytes: &[u8], opts: &DecodeOptions, fallback:
         .map(|space| crate::SourceSpace::named(space, crate::SpaceOrigin::Container));
     let meta = Meta { icc: m.icc, icc_invalid: m.icc_invalid, exif: m.exif, xmp: m.xmp, hint, ..Default::default() };
     finish(F, raw, meta, (m.width, m.height), opts)
-}
-
-fn decode_zune(bytes: &[u8], m: &Markers, budget: &DecodeOptions) -> Result<Raw> {
-    use zune_core::bytestream::ZCursor;
-    use zune_core::colorspace::ColorSpace;
-    use zune_core::options::DecoderOptions;
-    let gray = m.components == 1;
-    let opts = DecoderOptions::default().set_max_width(1 << 16).set_max_height(1 << 16).set_strict_mode(false).jpeg_set_out_colorspace(if gray {
-        ColorSpace::Luma
-    } else {
-        ColorSpace::RGB
-    });
-    let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), opts);
-    // zune's `decode` allocates straight from the frame header it parses, with its own caps
-    // set in us: check that header against the same limits the other decoders honour first.
-    d.decode_headers().map_err(|e| Error::Malformed(F, e.to_string()))?;
-    let (zw, zh) = d.info().map(|i| (i.width as u64, i.height as u64)).ok_or_else(|| Error::Malformed(F, "no info".into()))?;
-    check_size(F, zw, zh, budget)?;
-    let px = d.decode().map_err(|e| Error::Malformed(F, e.to_string()))?;
-    let info = d.info().ok_or_else(|| Error::Malformed(F, "no info".into()))?;
-    let (w, h) = (info.width as usize, info.height as usize);
-    let model = if gray { Model::Gray } else { Model::Rgb };
-    if px.len() < w * h * model.channels() {
-        return Err(Error::Malformed(F, "short output".into()));
-    }
-    Ok(Raw { width: w, height: h, model, alpha: false, premultiplied: false, buf: Buf::U8(px), bit_depth: 8 })
 }
 
 /// Decode with `rusty_jpeg` (a fork of jpeg-decoder 0.3.2, which Light used here before).
@@ -542,11 +515,8 @@ pub(crate) fn decode_codes8(bytes: &[u8]) -> Result<(usize, usize, usize, Vec<u8
         return Err(Error::Malformed(F, "expected an 8-bit greyscale or RGB image".into()));
     }
     let non_interleaved = matches!(m.sof, 0xC0 | 0xC1) && m.first_scan_components < m.components;
-    let raw = if non_interleaved {
-        decode_rusty(bytes, None, &DecodeOptions::default(), true)?
-    } else {
-        decode_zune(bytes, &m, &DecodeOptions::default())?
-    };
+    // (strict where jpeg-decoder read it, as in the general decode)
+    let raw = decode_rusty(bytes, None, &DecodeOptions::default(), non_interleaved)?;
     let ch = raw.model.channels();
     match raw.buf {
         Buf::U8(v) if v.len() >= raw.width * raw.height * ch => Ok((raw.width, raw.height, ch, v)),
@@ -853,8 +823,8 @@ mod tests {
         out
     }
 
-    /// A file claiming 65535×65535 must be refused for size before zune-jpeg allocates from
-    /// its frame header (4 GB+ of samples from roughly five hundred bytes of tables).
+    /// A file claiming 65535×65535 must be refused for size before the full-size decode (zune-jpeg's
+    /// before rusty_jpeg's) allocates from its frame header (4 GB+ of samples from roughly five hundred bytes of tables).
     #[test]
     fn zune_refuses_its_own_frame_header_over_the_budget() {
         use crate::{ChromaSubsampling, EncodeImage, EncodeMeta, Samples, encode_jpeg};
@@ -1021,6 +991,32 @@ mod tests {
             assert!(d.decode().is_ok() && d.is_truncated(), "{name}");
         }
     }
+
+    // --- the move from zune-jpeg to rusty_jpeg (house crate migration)
+
+    /// Where Light decoded with zune-jpeg (not strict: an 8-bit greyscale or YCbCr file at full
+    /// size), a file cut short still opens, as zune-jpeg opened it: what was decoded, and uniform
+    /// grey for the rest (zune-jpeg filled it with 128 too). A file whose markers end before the
+    /// first scan is still refused: there is nothing to show.
+    #[test]
+    fn a_cut_short_jpeg_still_opens_at_full_size_as_with_zune_jpeg() {
+        let bytes = noisy_jpeg(160, 96, 3);
+        let whole = crate::decode(&bytes, DecodeOptions::default()).unwrap().to_srgb8();
+        for cut in [bytes.len() / 2, bytes.len() - 2] {
+            let part = crate::decode(&bytes[..cut], DecodeOptions::default()).unwrap_or_else(|e| panic!("cut at {cut}: {e}"));
+            assert_eq!((part.width, part.height), (160, 96), "cut at {cut}");
+            let part = part.to_srgb8();
+            // the first MCU row (16 pixels at 4:2:0) is complete
+            assert_eq!(part.data[..160 * 16], whole.data[..160 * 16], "cut at {cut}: the top rows");
+            if cut == bytes.len() - 2 {
+                assert_eq!(part.data, whole.data, "only the end-of-image marker missing: the whole picture");
+            } else {
+                assert!(part.data[160 * 95..].iter().all(|p| p[..3].iter().all(|&v| v.abs_diff(128) <= 1)), "cut at {cut}: grey below");
+            }
+        }
+        let sos = bytes.windows(2).position(|w| w == [0xFF, 0xDA]).unwrap();
+        assert!(crate::decode(&bytes[..sos], DecodeOptions::default()).is_err(), "cut before the scan");
+    }
 }
 
 /// [`crate::decode_jpeg_srgb8_fit`]: a plain 8-bit sRGB JPEG decoded (DCT-scaled when that still
@@ -1049,7 +1045,8 @@ pub(crate) fn srgb8_fit(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Option<(
     }
     let scale_to = (m.width >= max_w.saturating_mul(2) || m.height >= max_h.saturating_mul(2)).then_some((max_w, max_h));
     let non_interleaved = matches!(m.sof, 0xC0 | 0xC1) && m.first_scan_components < m.components;
-    let raw = if scale_to.is_some() || non_interleaved { decode_rusty(bytes, scale_to, &budget, true)? } else { decode_zune(bytes, &m, &budget)? };
+    // (strict where jpeg-decoder read it, as in the general decode)
+    let raw = decode_rusty(bytes, scale_to, &budget, scale_to.is_some() || non_interleaved)?;
     let Buf::U8(px) = &raw.buf else { return Ok(None) };
     let ch = match raw.model {
         Model::Rgb => 3,

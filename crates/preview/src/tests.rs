@@ -852,3 +852,21 @@ fn a_write_the_pruning_removes_is_not_reported_as_kept() {
     assert!(roomy.put(hash_bytes(b"fits"), &gradient(64, 64, 9)));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// House crate migration (zune-jpeg -> rusty_jpeg): a cached thumbnail cut short is read as far
+/// as it goes (grey below), as zune-jpeg read it, and its size still comes from its first bytes;
+/// a file with no picture data at all is still unreadable.
+#[test]
+fn a_cut_short_cached_thumbnail_is_read_as_far_as_it_goes_as_with_zune_jpeg() {
+    let img = gradient(160, 100, 7);
+    let bytes = encode_jpeg(&img).unwrap();
+    let whole = decode_jpeg(&bytes).unwrap();
+    assert_eq!(jpeg_dims(&bytes[..bytes.len().min(1024)]), Some((160, 100)));
+    let part = decode_jpeg(&bytes[..bytes.len() / 2]).expect("read as far as it goes");
+    assert_eq!((part.width, part.height), (160, 100));
+    assert_eq!(part.data[..160 * 16], whole.data[..160 * 16], "the first rows");
+    assert!(part.data[160 * 99..].iter().all(|p| p[..3].iter().all(|&v| v.abs_diff(128) <= 1)), "grey below");
+    let sos = bytes.windows(2).position(|w| w == [0xFF, 0xDA]).unwrap();
+    assert!(decode_jpeg(&bytes[..sos]).is_none());
+    assert!(decode_jpeg(b"not a jpeg").is_none());
+}
