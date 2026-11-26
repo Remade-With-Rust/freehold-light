@@ -49,7 +49,7 @@ fn main() {
             e.encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).unwrap();
             out
         });
-        let dec = |b: &[u8]| jpeg_decoder::Decoder::new(b).decode().unwrap();
+        let dec = |b: &[u8]| rusty_jpeg::decode::Decoder::new(b).decode().unwrap();
         println!(
             "{w}x{h} {sub:?} q90: parallel {t_ours:.0} ms, {} KB, PSNR {:.2} dB | jpeg-encoder {t_theirs:.0} ms, {} KB, PSNR {:.2} dB",
             ours.len() / 1024,

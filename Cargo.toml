@@ -79,9 +79,10 @@ miniz_oxide = "0.9"
 
 # codecs
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "webp"] }
+# Remade With Rust: the house JPEG decoder, a fork of jpeg-decoder 0.3.2, in its place
+rusty_jpeg = { version = "0.4.14", default-features = false, features = ["std", "simd"] }
 zune-jpeg = { version = "0.5", default-features = false, features = ["std", "x86", "neon"] }
 zune-core = { version = "0.5", default-features = false, features = ["std"] }
-jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 ab_glyph = { version = "0.2", default-features = false, features = ["std"] }  # Apache-2.0, pure Rust glyph rasterizer (export watermarks)
 png = "0.18"
@@ -184,7 +185,7 @@ lightcraft-scenes = { opt-level = 3 }
 lightcraft-preview = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }
 zune-core = { opt-level = 3 }
-jpeg-decoder = { opt-level = 3 }
+rusty_jpeg = { opt-level = 3 }
 jpeg-encoder = { opt-level = 3 }
 png = { opt-level = 3 }
 miniz_oxide = { opt-level = 3 }

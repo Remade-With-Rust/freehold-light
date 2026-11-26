@@ -3282,15 +3282,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jpeg-decoder"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
-dependencies = [
- "rayon",
-]
-
-[[package]]
 name = "jpeg-encoder"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3664,7 +3655,6 @@ dependencies = [
  "image",
  "image-webp",
  "jixel",
- "jpeg-decoder",
  "jpeg-encoder",
  "jxl-oxide",
  "lightcraft-color",
@@ -3678,6 +3668,7 @@ dependencies = [
  "rav1e",
  "ravif",
  "rayon",
+ "rusty_jpeg",
  "serde",
  "thiserror 2.0.21",
  "tiff",
@@ -6079,6 +6070,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "459afe4dbfb04c034dce206b5db104b39b5dd174eb2233f769fa280a8cd70d6b"
 dependencies = [
  "rusty_alloc",
+]
+
+[[package]]
+name = "rusty_jpeg"
+version = "0.4.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc69fa81cb3d73fc09c7576eadc03962c9721a3c52ea618376feae45843862a1"
+dependencies = [
+ "rayon",
 ]
 
 [[package]]

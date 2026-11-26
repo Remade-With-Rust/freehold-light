@@ -1,5 +1,5 @@
-//! JPEG: marker parsing (EXIF/XMP/ICC/Adobe/MPF), full decode via `zune-jpeg`, DCT-scaled and
-//! CMYK/YCCK decode via `jpeg-decoder`, embedded-preview thumbnails.
+//! JPEG: marker parsing (EXIF/XMP/ICC/Adobe/MPF), full decode via `zune-jpeg`, DCT-scaled,
+//! CMYK/YCCK, 12-bit and lossless decode via `rusty_jpeg` (strict), embedded-preview thumbnails.
 
 use crate::convert::{Buf, Meta, Model, Raw, check_size, finish};
 use crate::{DecodeOptions, Decoded, Error, Format, Result, Thumbnail, ThumbnailSource, exif};
@@ -185,17 +185,28 @@ pub(crate) fn header(bytes: &[u8]) -> Result<(u32, u32, u16)> {
         return Err(Error::Malformed(F, "no frame header".into()));
     }
     check_size(F, m.width as u64, m.height as u64, &DecodeOptions::default())?;
+    check_layout(&m)?;
+    if m.first_scan_components == 0 || !reaches_eoi(bytes) {
+        return Err(Error::Malformed(F, "truncated: the image data doesn't end with an end-of-image marker".into()));
+    }
+    let orientation = m.exif.as_deref().map(exif::summarize).unwrap_or_default().orientation.unwrap_or(1);
+    Ok((m.width, m.height, orientation))
+}
+
+/// The frame types and component counts Light reads, for [`header`] and the decoders alike:
+/// Huffman-coded baseline, extended, progressive and lossless frames of 1, 3 or 4 components.
+/// `rusty_jpeg` also decodes arithmetic coding (SOF9/SOF10) and two-component lossless frames,
+/// which neither decoder Light used before (zune-jpeg, jpeg-decoder) read: they stay refused
+/// here, so a file opens or fails as before and the header reader still agrees with a decode.
+/// (12-bit DCT frames, which jpeg-decoder refused too, now decode: [`header`] always listed them.)
+fn check_layout(m: &Markers) -> Result<()> {
     if !matches!(m.sof, 0xC0..=0xC3) {
         return Err(Error::Unsupported(F, "arithmetic-coded or hierarchical JPEG"));
     }
     if !matches!(m.components, 1 | 3 | 4) {
         return Err(Error::Malformed(F, format!("{} colour components", m.components)));
     }
-    if m.first_scan_components == 0 || !reaches_eoi(bytes) {
-        return Err(Error::Malformed(F, "truncated: the image data doesn't end with an end-of-image marker".into()));
-    }
-    let orientation = m.exif.as_deref().map(exif::summarize).unwrap_or_default().orientation.unwrap_or(1);
-    Ok((m.width, m.height, orientation))
+    Ok(())
 }
 
 /// Whether the markers after SOI, followed through every segment and scan, reach an EOI marker
@@ -292,14 +303,15 @@ pub(crate) fn decode_with_fallback(bytes: &[u8], opts: &DecodeOptions, fallback:
     if m.app1 > MAX_APP1 {
         return Err(Error::Malformed(F, "too many APP1 markers".into()));
     }
+    check_layout(&m)?;
     let scale_to = opts.max_size.filter(|&(mw, mh)| mw > 0 && mh > 0 && (m.width >= mw.saturating_mul(2) || m.height >= mh.saturating_mul(2)));
-    // zune-jpeg handles the common cases fastest; jpeg-decoder covers DCT scaling, CMYK/YCCK,
-    // 12-bit, non-interleaved sequential scans (which zune-jpeg 0.5 mis-decodes with subsampling)
-    // and every lossless (SOF3) file, which zune-jpeg refuses outright.
+    // zune-jpeg handles the common cases fastest; rusty_jpeg (strict, where jpeg-decoder was)
+    // covers DCT scaling, CMYK/YCCK, 12-bit, non-interleaved sequential scans (which zune-jpeg
+    // 0.5 mis-decodes with subsampling) and every lossless (SOF3) file, which zune-jpeg refuses.
     let lossless = m.sof == 0xC3;
     let non_interleaved = matches!(m.sof, 0xC0 | 0xC1) && m.first_scan_components < m.components;
     let raw = if m.components == 4 || scale_to.is_some() || m.precision > 8 || non_interleaved || lossless {
-        decode_jpeg_decoder(bytes, &m, scale_to, opts)?
+        decode_rusty(bytes, scale_to, opts, true)?
     } else {
         decode_zune(bytes, &m, opts)?
     };
@@ -338,42 +350,69 @@ fn decode_zune(bytes: &[u8], m: &Markers, budget: &DecodeOptions) -> Result<Raw>
     Ok(Raw { width: w, height: h, model, alpha: false, premultiplied: false, buf: Buf::U8(px), bit_depth: 8 })
 }
 
-fn decode_jpeg_decoder(bytes: &[u8], m: &Markers, scale_to: Option<(u32, u32)>, budget: &DecodeOptions) -> Result<Raw> {
-    use jpeg_decoder::PixelFormat;
-    let mut d = jpeg_decoder::Decoder::new(bytes);
+/// Decode with `rusty_jpeg` (a fork of jpeg-decoder 0.3.2, which Light used here before).
+///
+/// `strict` refuses a stream that is cut short or damaged, as jpeg-decoder refused it; without
+/// it the decoder returns what it could recover (libjpeg-turbo's way: the MCU where the data
+/// runs out finished from zero bits, the rest uniform grey), as zune-jpeg did in Light's
+/// full-size path. Samples over 8 bits (12-bit DCT, lossless up to 16) come out as `u16`,
+/// left-justified.
+fn decode_rusty(bytes: &[u8], scale_to: Option<(u32, u32)>, budget: &DecodeOptions, strict: bool) -> Result<Raw> {
+    use rusty_jpeg::decode::{CodingProcess, Decoder, PixelFormat, Warning};
+    let mut d = Decoder::new(bytes);
     d.read_info().map_err(|e| Error::Malformed(F, e.to_string()))?;
     // Its frame header is what a decode allocates from (progressive coefficient buffers follow the
     // unscaled MCU grid): check it against the same limits the other decoders honour, before any
     // DCT scale is requested.
-    let info = d.info().ok_or_else(|| Error::Malformed(F, "no info".into()))?;
-    check_size(F, info.width as u64, info.height as u64, budget)?;
+    let frame = d.frame_header().ok_or_else(|| Error::Malformed(F, "no info".into()))?;
+    check_size(F, frame.width as u64, frame.height as u64, budget)?;
     // `scale` is the DCT size, not a lossless resample: on a lossless frame it would cut the
     // output to the top-left of each plane. Those decode at full size; `finish` scales after.
-    if let Some((mw, mh)) = scale_to.filter(|_| m.sof != 0xC3) {
+    if let Some((mw, mh)) = scale_to.filter(|_| frame.coding_process != CodingProcess::Lossless) {
         // Ask for the smallest DCT scale still covering the target box.
-        let (sw, sh) = scaled_request(m.width, m.height, mw, mh);
+        let (sw, sh) = scaled_request(frame.width.into(), frame.height.into(), mw, mh);
         d.scale(sw, sh).map_err(|e| Error::Malformed(F, e.to_string()))?;
     }
     let px = d.decode().map_err(|e| Error::Malformed(F, e.to_string()))?;
+    // The strict paths refuse what jpeg-decoder 0.3.2 refused: a stream cut short (or missing its
+    // end-of-image marker), a bad Huffman code, restart markers out of step, a missing scan. It read
+    // past a segment that ended early and stray bytes before a marker, so those still open here, as
+    // long as the markers reach the end-of-image marker: what `header` checks, so the two agree.
+    if strict && let Some(w) = d.warnings().first() {
+        let read_past = d.warnings().iter().all(|w| matches!(w, Warning::SegmentEndedEarly | Warning::ExtraneousBytes));
+        if !read_past || !reaches_eoi(bytes) {
+            return Err(Error::Malformed(F, format!("damaged JPEG data ({w:?})")));
+        }
+    }
+    // (`None` for a two-component lossless frame, which `check_layout` refuses before this)
     let info = d.info().ok_or_else(|| Error::Malformed(F, "no info".into()))?;
     let (w, h) = (info.width as usize, info.height as usize);
+    let wide = frame.precision > 8;
     let (model, buf, depth) = match info.pixel_format {
         PixelFormat::L8 => (Model::Gray, Buf::U8(px), 8),
-        PixelFormat::L16 => (Model::Gray, Buf::U16(lossless_samples(&px, m.precision)), 16),
-        // A lossless frame over 8 bits per sample still reports `RGB24` (or `CMYK32`), but its
-        // buffer holds two native-endian bytes per sample like L16.
-        PixelFormat::RGB24 if m.precision > 8 => (Model::Rgb, Buf::U16(lossless_samples(&px, m.precision)), 16),
+        PixelFormat::L16 => (Model::Gray, Buf::U16(wide_samples(&px, frame.precision)), 16),
+        // Over 8 bits per sample (12-bit DCT, lossless) `RGB24` and `CMYK32` name the components
+        // only: the buffer holds two native-endian bytes per sample, like L16.
+        PixelFormat::RGB24 if wide => (Model::Rgb, Buf::U16(wide_samples(&px, frame.precision)), 16),
         PixelFormat::RGB24 => (Model::Rgb, Buf::U8(px), 8),
-        PixelFormat::CMYK32 if m.precision > 8 => (Model::Cmyk, Buf::U16(lossless_samples(&px, m.precision)), 16),
+        PixelFormat::CMYK32 if wide => (Model::Cmyk, Buf::U16(wide_samples(&px, frame.precision)), 16),
         PixelFormat::CMYK32 => (Model::Cmyk, Buf::U8(px), 8),
     };
+    let samples = match &buf {
+        Buf::U8(v) => v.len(),
+        Buf::U16(v) => v.len(),
+        Buf::F32(v) => v.len(),
+    };
+    if samples < w.saturating_mul(h).saturating_mul(model.channels()) {
+        return Err(Error::Malformed(F, "short output".into()));
+    }
     Ok(Raw { width: w, height: h, model, alpha: false, premultiplied: false, buf, bit_depth: depth })
 }
 
-/// jpeg-decoder's lossless samples: one native-endian `u16` per sample holding the raw
-/// `precision`-bit value. Left-justify it into the 16-bit range the rest of the pipeline reads,
-/// as every 16-bit decoder feeding [`Buf::U16`] does.
-fn lossless_samples(px: &[u8], precision: u8) -> Vec<u16> {
+/// `rusty_jpeg`'s samples over 8 bits: one native-endian `u16` per sample holding the raw
+/// `precision`-bit value (`0..=4095` at 12 bits). Left-justify it into the 16-bit range the rest
+/// of the pipeline reads, as every 16-bit decoder feeding [`Buf::U16`] does.
+fn wide_samples(px: &[u8], precision: u8) -> Vec<u16> {
     let shift = 16u8.saturating_sub(precision);
     px.as_chunks::<2>().0.iter().map(|c| u16::from_ne_bytes([c[0], c[1]]) << shift).collect()
 }
@@ -393,7 +432,7 @@ fn find_ff(b: &[u8]) -> Option<usize> {
     tail.iter().position(|&v| v == 0xFF).map(|j| words.len() * 8 + j)
 }
 
-/// The box to request from `jpeg-decoder::scale` so the decoded image still covers `mw × mh` once
+/// The box to request from `rusty_jpeg`'s `scale` so the decoded image still covers `mw × mh` once
 /// fitted with the source aspect ratio.
 fn scaled_request(w: u32, h: u32, mw: u32, mh: u32) -> (u16, u16) {
     let s = (mw as f64 / w as f64).min(mh as f64 / h as f64).min(1.0);
@@ -498,12 +537,13 @@ pub(crate) fn decode_codes8(bytes: &[u8]) -> Result<(usize, usize, usize, Vec<u8
     if m.app1 > MAX_APP1 {
         return Err(Error::Malformed(F, "too many APP1 markers".into()));
     }
+    check_layout(&m)?;
     if !matches!(m.components, 1 | 3) || m.precision != 8 {
         return Err(Error::Malformed(F, "expected an 8-bit greyscale or RGB image".into()));
     }
     let non_interleaved = matches!(m.sof, 0xC0 | 0xC1) && m.first_scan_components < m.components;
     let raw = if non_interleaved {
-        decode_jpeg_decoder(bytes, &m, None, &DecodeOptions::default())?
+        decode_rusty(bytes, None, &DecodeOptions::default(), true)?
     } else {
         decode_zune(bytes, &m, &DecodeOptions::default())?
     };
@@ -743,14 +783,13 @@ mod tests {
         out
     }
 
-    /// jpeg-decoder emits lossless samples native-endian (its `to_ne_bytes`) holding the raw
+    /// jpeg-decoder (and rusty_jpeg, its fork) emits lossless samples native-endian holding the raw
     /// `precision`-bit value, so the old `from_be_bytes` swapped every sample (2048 -> 8) and the
     /// raw value was never left-justified into the 16-bit buffer.
     #[test]
     fn lossless_grayscale_samples_are_native_endian_and_left_justified() {
         let bytes = lossless_jpeg(1, 8, 12);
-        let m = parse_markers(&bytes).unwrap();
-        let raw = decode_jpeg_decoder(&bytes, &m, None, &DecodeOptions::default()).unwrap();
+        let raw = decode_rusty(&bytes, None, &DecodeOptions::default(), true).unwrap();
         let Buf::U16(v) = &raw.buf else { panic!("expected 16-bit samples") };
         assert_eq!(v, &vec![2048u16 << 4; 8], "0x0800 native-endian, left-justified");
         assert_eq!((raw.model, raw.bit_depth), (Model::Gray, 16));
@@ -761,8 +800,7 @@ mod tests {
     #[test]
     fn lossless_high_precision_rgb_is_16_bit() {
         let bytes = lossless_jpeg(3, 2, 12);
-        let m = parse_markers(&bytes).unwrap();
-        let raw = decode_jpeg_decoder(&bytes, &m, None, &DecodeOptions::default()).unwrap();
+        let raw = decode_rusty(&bytes, None, &DecodeOptions::default(), true).unwrap();
         let Buf::U16(v) = &raw.buf else { panic!("expected 16-bit samples") };
         assert_eq!(v, &vec![2048u16 << 4; 6]);
         assert_eq!(raw.model, Model::Rgb);
@@ -772,15 +810,14 @@ mod tests {
     #[test]
     fn lossless_high_precision_cmyk_is_16_bit() {
         let bytes = lossless_jpeg(4, 2, 12);
-        let m = parse_markers(&bytes).unwrap();
-        let raw = decode_jpeg_decoder(&bytes, &m, None, &DecodeOptions::default()).unwrap();
+        let raw = decode_rusty(&bytes, None, &DecodeOptions::default(), true).unwrap();
         let Buf::U16(v) = &raw.buf else { panic!("expected 16-bit samples") };
         assert_eq!(v, &vec![2048u16 << 4; 8]);
         assert_eq!((raw.model, raw.bit_depth), (Model::Cmyk, 16));
     }
 
     /// zune-jpeg refuses SOF3 ("Lossless Huffman"), so an 8-bit lossless file must route to
-    /// jpeg-decoder; `header` accepts it, so `decode` used to fail a file we listed as readable.
+    /// the strict rusty_jpeg path (jpeg-decoder's before); `header` accepts it, so `decode` used to fail a file we listed as readable.
     #[test]
     fn eight_bit_lossless_jpeg_decodes() {
         let bytes = lossless_jpeg(1, 8, 8);
@@ -831,7 +868,7 @@ mod tests {
         }
     }
 
-    /// The jpeg-decoder branch (a 4-component file) is checked the same way: its own
+    /// The strict rusty_jpeg branch (a 4-component file; jpeg-decoder's before) is checked the same way: its own
     /// `read_info` result is what a full-size decode allocates from.
     #[test]
     fn jpeg_decoder_refuses_its_own_frame_header_over_the_budget() {
@@ -859,6 +896,129 @@ mod tests {
         match crate::decode(&b, DecodeOptions::default()) {
             Err(Error::Malformed(F, m)) => assert!(m.contains("APP1"), "{m}"),
             other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    // --- the move from jpeg-decoder to rusty_jpeg (house crate migration)
+
+    /// A minimal 12-bit DCT JPEG (SOF1, Huffman), `w` x 8 with `components` 1 or 3 (4:4:4): every
+    /// block has a DC difference of 0 and no AC, so every sample is the level shift, 2048 (mid-grey,
+    /// and neutral in YCbCr).
+    fn twelve_bit_jpeg(components: u8, w: u16) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8];
+        // DQT: table 0, 8-bit entries, all 1
+        out.extend_from_slice(&[0xFF, 0xDB, 0, 67, 0x00]);
+        out.extend_from_slice(&[1u8; 64]);
+        // DHT: DC table 0 and AC table 0, each one 1-bit code for symbol 0 (category 0; end of block)
+        for class in [0x00u8, 0x10] {
+            out.extend_from_slice(&[0xFF, 0xC4, 0, 2 + 1 + 16 + 1, class]);
+            let mut counts = [0u8; 16];
+            counts[0] = 1;
+            out.extend_from_slice(&counts);
+            out.push(0x00);
+        }
+        out.extend_from_slice(&[0xFF, 0xC1]);
+        out.extend_from_slice(&(8u16 + 3 * components as u16).to_be_bytes());
+        out.push(12);
+        out.extend_from_slice(&8u16.to_be_bytes());
+        out.extend_from_slice(&w.to_be_bytes());
+        out.push(components);
+        for c in 1..=components {
+            out.extend_from_slice(&[c, 0x11, 0]);
+        }
+        out.extend_from_slice(&[0xFF, 0xDA]);
+        out.extend_from_slice(&(6u16 + 2 * components as u16).to_be_bytes());
+        out.push(components);
+        for c in 1..=components {
+            out.extend_from_slice(&[c, 0x00]);
+        }
+        out.extend_from_slice(&[0, 63, 0]);
+        // entropy: a DC code `0` and an end-of-block `0` per block, padded with one bits
+        let bits = 2 * components as usize * usize::from(w).div_ceil(8);
+        let mut data = vec![0u8; bits.div_ceil(8)];
+        if !bits.is_multiple_of(8)
+            && let Some(last) = data.last_mut()
+        {
+            *last = 0xFF >> (bits % 8);
+        }
+        out.extend_from_slice(&data);
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out
+    }
+
+    /// jpeg-decoder refused 12-bit DCT frames ("unsupported sample precision"), although `header`
+    /// listed them; rusty_jpeg decodes them, to 16-bit samples like a lossless frame's, at full
+    /// size and DCT-scaled.
+    #[test]
+    fn a_12_bit_jpeg_decodes_to_16_bit_samples_where_jpeg_decoder_refused_it() {
+        for (components, model) in [(1u8, Model::Gray), (3, Model::Rgb)] {
+            let bytes = twelve_bit_jpeg(components, 64);
+            let raw = decode_rusty(&bytes, None, &DecodeOptions::default(), true).unwrap();
+            let Buf::U16(v) = &raw.buf else { panic!("{components}: expected 16-bit samples") };
+            assert_eq!((raw.width, raw.height, raw.model, raw.bit_depth), (64, 8, model, 16), "{components}");
+            assert!(v.iter().all(|&s| s == 2048 << 4), "{components}: 2048 of 4095, left-justified");
+            let full = crate::decode(&bytes, DecodeOptions::default()).unwrap();
+            assert_eq!((full.width, full.height, full.bit_depth), (64, 8, 16), "{components}");
+            let header = crate::read_header(&bytes).unwrap();
+            assert_eq!((header.width, header.height), (64, 8), "{components}");
+            let scaled = crate::decode(&bytes, DecodeOptions::fit(16, 16)).unwrap();
+            assert_eq!((scaled.source_width, scaled.source_height, scaled.bit_depth), (64, 8, 16), "{components}");
+            assert!(scaled.width <= 16, "{components}: {}", scaled.width);
+        }
+    }
+
+    /// rusty_jpeg also decodes arithmetic coding (SOF9/SOF10), which neither zune-jpeg nor
+    /// jpeg-decoder read: Light refuses it, in the header reader and every decode, as before.
+    #[test]
+    fn arithmetic_coding_is_refused_as_before_though_rusty_jpeg_reads_it() {
+        let mut bytes = twelve_bit_jpeg(1, 64);
+        let sof = bytes.windows(2).position(|w| w == [0xFF, 0xC1]).unwrap();
+        bytes[sof + 1] = 0xC9;
+        assert!(rusty_jpeg::decode::Decoder::new(&bytes[..]).read_info().is_ok(), "rusty_jpeg reads the frame");
+        assert!(matches!(crate::read_header(&bytes), Err(Error::Unsupported(F, _))));
+        for opts in [DecodeOptions::default(), DecodeOptions::fit(16, 16)] {
+            assert!(matches!(crate::decode(&bytes, opts), Err(Error::Unsupported(F, _))), "{opts:?}");
+        }
+    }
+
+    /// A photo-like 8-bit JPEG, `w` x `h`: YCbCr 4:2:0 for `channels` 3, CMYK (four components,
+    /// which only the strict path reads) for 4.
+    fn noisy_jpeg(w: u32, h: u32, channels: u8) -> Vec<u8> {
+        use crate::{ChromaSubsampling, EncodeImage, EncodeMeta, Samples, encode_jpeg};
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let pixels: Vec<u8> = (0..w * h * u32::from(channels))
+            .map(|i| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                ((i % 251) as u8).wrapping_add((seed % 37) as u8)
+            })
+            .collect();
+        if channels == 4 {
+            let mut out = Vec::new();
+            jpeg_encoder::Encoder::new(&mut out, 90).encode(&pixels, w as u16, h as u16, jpeg_encoder::ColorType::Cmyk).unwrap();
+            return out;
+        }
+        encode_jpeg(&EncodeImage::new(w, h, channels, Samples::U8(&pixels)), 90, ChromaSubsampling::S420, &EncodeMeta::default()).unwrap()
+    }
+
+    /// Where Light decoded with jpeg-decoder (DCT-scaled previews and thumbnails, CMYK), a file cut
+    /// short or missing only its end-of-image marker is refused, as jpeg-decoder refused it, though
+    /// rusty_jpeg would recover it by default: the decode runs in strict mode there, and still
+    /// agrees with the header reader, which calls such a file truncated.
+    #[test]
+    fn a_cut_short_jpeg_is_refused_on_the_strict_paths_as_with_jpeg_decoder() {
+        let rgb = noisy_jpeg(160, 96, 3);
+        let cmyk = noisy_jpeg(160, 96, 4);
+        for (name, bytes, opts) in [("scaled", &rgb, DecodeOptions::fit(32, 32)), ("cmyk", &cmyk, DecodeOptions::default())] {
+            assert!(crate::decode(bytes, opts).is_ok(), "{name}: the whole file");
+            for cut in [bytes.len() * 7 / 10, bytes.len() - 2] {
+                assert!(crate::decode(&bytes[..cut], opts).is_err(), "{name} cut at {cut}/{}", bytes.len());
+                assert!(crate::read_header(&bytes[..cut]).is_err(), "{name} cut at {cut}/{}", bytes.len());
+            }
+            // (rusty_jpeg on its own recovers the cut file)
+            let mut d = rusty_jpeg::decode::Decoder::new(&bytes[..bytes.len() * 7 / 10]);
+            assert!(d.decode().is_ok() && d.is_truncated(), "{name}");
         }
     }
 }
@@ -889,8 +1049,7 @@ pub(crate) fn srgb8_fit(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Option<(
     }
     let scale_to = (m.width >= max_w.saturating_mul(2) || m.height >= max_h.saturating_mul(2)).then_some((max_w, max_h));
     let non_interleaved = matches!(m.sof, 0xC0 | 0xC1) && m.first_scan_components < m.components;
-    let raw =
-        if scale_to.is_some() || non_interleaved { decode_jpeg_decoder(bytes, &m, scale_to, &budget)? } else { decode_zune(bytes, &m, &budget)? };
+    let raw = if scale_to.is_some() || non_interleaved { decode_rusty(bytes, scale_to, &budget, true)? } else { decode_zune(bytes, &m, &budget)? };
     let Buf::U8(px) = &raw.buf else { return Ok(None) };
     let ch = match raw.model {
         Model::Rgb => 3,

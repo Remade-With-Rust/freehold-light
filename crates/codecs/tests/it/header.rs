@@ -192,7 +192,7 @@ fn sef_file(image: &[u8], back: u32, magic: &[u8; 4], kind: u16, data: &[u8], le
 }
 
 /// Issue #3350: a Samsung panorama has no EOI; its scan data runs into the SEF trailer. It reads
-/// and decodes (both decoders: zune-jpeg in full, jpeg-decoder DCT-scaled) as the image before the
+/// and decodes (both decoders: zune-jpeg in full, rusty_jpeg DCT-scaled) as the image before the
 /// trailer, and a file cut short with no trailer, or with a broken one, is still truncated.
 #[test]
 fn samsung_sef_trailer_without_eoi() {

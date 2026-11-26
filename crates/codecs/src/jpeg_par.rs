@@ -643,8 +643,8 @@ mod tests {
         ] {
             let src = test_rgb(w, h);
             let jpg = encode(&src, w, h, 3, 92, sub, &[]);
-            let mut d = jpeg_decoder::Decoder::new(&jpg[..]);
-            let px = d.decode().expect("jpeg-decoder");
+            let mut d = rusty_jpeg::decode::Decoder::new(&jpg[..]);
+            let px = d.decode().expect("rusty_jpeg");
             let info = d.info().unwrap();
             assert_eq!((info.width as usize, info.height as usize), (w, h));
             if w * h > 64 {
@@ -735,8 +735,8 @@ mod tests {
             let std = encode_with(&src, w, h, 3, q, sub, &[], false);
             let opt = encode(&src, w, h, 3, q, sub, &[]);
             assert!(opt.len() < std.len(), "q{q} {sub:?}: {} ≥ {}", opt.len(), std.len());
-            let a = jpeg_decoder::Decoder::new(&std[..]).decode().expect("standard tables");
-            let b = jpeg_decoder::Decoder::new(&opt[..]).decode().expect("optimized tables");
+            let a = rusty_jpeg::decode::Decoder::new(&std[..]).decode().expect("standard tables");
+            let b = rusty_jpeg::decode::Decoder::new(&opt[..]).decode().expect("optimized tables");
             assert_eq!(a, b, "q{q} {sub:?}: pixels differ");
             let z = zune_jpeg::JpegDecoder::new(zune_core::bytestream::ZCursor::new(&opt[..])).decode().expect("zune-jpeg");
             assert_eq!(z.len(), b.len());
@@ -746,7 +746,7 @@ mod tests {
         let std = encode_with(&gray, w, h, 1, 90, ChromaSubsampling::S444, &[], false);
         let opt = encode(&gray, w, h, 1, 90, ChromaSubsampling::S444, &[]);
         assert!(opt.len() < std.len());
-        assert_eq!(jpeg_decoder::Decoder::new(&std[..]).decode().unwrap(), jpeg_decoder::Decoder::new(&opt[..]).decode().unwrap());
+        assert_eq!(rusty_jpeg::decode::Decoder::new(&std[..]).decode().unwrap(), rusty_jpeg::decode::Decoder::new(&opt[..]).decode().unwrap());
     }
 
     /// The bytes written for 4:4:4, 4:2:0, grayscale and RGBA input at a size cut into many bands, with partial MCUs
@@ -784,7 +784,7 @@ mod tests {
         let lo = encode(&src, w, h, 1, 30, ChromaSubsampling::S444, &[]);
         let hi = encode(&src, w, h, 1, 95, ChromaSubsampling::S444, &[]);
         assert!(lo.len() < hi.len());
-        let px = jpeg_decoder::Decoder::new(&hi[..]).decode().unwrap();
+        let px = rusty_jpeg::decode::Decoder::new(&hi[..]).decode().unwrap();
         assert!(psnr(&src, &px) > 35.0);
     }
 }
