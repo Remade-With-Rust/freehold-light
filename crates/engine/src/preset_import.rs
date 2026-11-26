@@ -548,7 +548,7 @@ pub fn read_presets(name: &str, bytes: &[u8], group: Option<String>) -> Result<V
             let mut errors = Vec::new();
             for (inner, data) in read_zip(bytes)? {
                 let iext = Path::new(&inner).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                if !(PRESET_EXTS.contains(&iext.as_str()) || iext == crate::presets::LCPRESET_EXT) || iext == "zip" {
+                if !(PRESET_EXTS.contains(&iext.as_str()) || iext == crate::presets::LCPRESET_EXT || iext == crate::presets::OLD_LCPRESET_EXT) || iext == "zip" {
                     continue;
                 }
                 let dir_group =

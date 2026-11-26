@@ -119,9 +119,11 @@ pub fn specs() -> Vec<CommandSpec> {
 // ---------------------------------------------------------------- point-curve presets
 
 /// File extension of exported curve presets (JSON).
-pub const CURVE_PRESET_EXT: &str = "lccurve";
+pub const CURVE_PRESET_EXT: &str = "free-light-curve";
+/// The extension the old app saved curve presets under. Still read; never written.
+pub const OLD_CURVE_PRESET_EXT: &str = "lccurve";
 /// `format` tag of an exported curve-preset file.
-const FILE_FORMAT: &str = "lightcraft.curvePresets";
+const FILE_FORMAT: &str = "freehold-light.curvePresets";
 
 /// A named set of point curves (master + red/green/blue, points in 0..1; empty = linear).
 /// Built-ins ship with the app; the user's are saved with the library preferences.

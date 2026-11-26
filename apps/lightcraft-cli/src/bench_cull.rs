@@ -32,7 +32,7 @@ use lightcraft_engine::Session;
 use lightcraft_engine::catalog::PhotoId;
 use serde_json::{Value, json};
 
-const USAGE: &str = "lightcraft-cli bench-cull FOLDER [--files K] [--n N] [--copy M] [--work DIR] [--json FILE]";
+const USAGE: &str = "freehold-light-cli bench-cull FOLDER [--files K] [--n N] [--copy M] [--work DIR] [--json FILE]";
 
 /// Threads the app renders thumbnails with (`Renderer::default`: cores âˆ’ 1, at most 6).
 fn render_threads() -> usize {

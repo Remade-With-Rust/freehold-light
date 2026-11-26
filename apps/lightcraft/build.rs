@@ -14,15 +14,16 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("../../assets/app-icon/lightcraft.ico")
-        .set("ProductName", "LightCraft")
-        .set("FileDescription", "LightCraft photo library and raw developer")
-        .set("LegalCopyright", "Copyright (c) the LightCraft authors. MIT OR Apache-2.0.")
-        .set("OriginalFilename", "lightcraft.exe")
-        .set("InternalName", "lightcraft");
+        .set("ProductName", "Freehold Light")
+        .set("FileDescription", "Freehold Light photo library and raw developer")
+        .set("CompanyName", "Freehold")
+        .set("LegalCopyright", "Copyright (c) 2026 ArtCraft Team and the LightCraft contributors, and the Freehold Light contributors. MIT OR Apache-2.0.")
+        .set("OriginalFilename", "freehold-light.exe")
+        .set("InternalName", "freehold-light");
     if let Err(e) = res.compile() {
         if std::env::var_os("LIGHTCRAFT_REQUIRE_WINRES").is_some() {
             panic!("embedding Windows resources failed: {e}");
         }
-        println!("cargo:warning=lightcraft.exe built without icon/version resources: {e}");
+        println!("cargo:warning=freehold-light.exe built without icon/version resources: {e}");
     }
 }

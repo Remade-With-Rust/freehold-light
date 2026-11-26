@@ -15,7 +15,11 @@ use quick_xml::events::Event;
 use std::collections::BTreeMap;
 
 /// LightCraft's XMP namespace URI (prefix `lc`).
-pub const LC_NS: &str = "http://ns.lightcraft.app/lc/1.0/";
+pub const LC_NS: &str = "http://ns.mata.network/freehold-light/1.0/";
+/// The namespace URI the old app wrote its fields under. Still read (as the same `lc:` fields), never written.
+pub const OLD_LC_NS: &str = "http://ns.lightcraft.app/lc/1.0/";
+/// The prefix written for [`LC_NS`]. Readers go by the URI; inside the program the fields are `lc:<name>`.
+pub const LC_PREFIX: &str = "fhlight";
 
 const NAMESPACES: &[(&str, &str)] = &[
     ("x", "adobe:ns:meta/"),
@@ -31,6 +35,8 @@ const NAMESPACES: &[(&str, &str)] = &[
     ("lr", "http://ns.adobe.com/lightroom/1.0/"),
     ("Iptc4xmpCore", "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"),
     ("lc", LC_NS),
+    // Read-only: the old app's namespace for the same fields.
+    ("lc", OLD_LC_NS),
     // Read-only: develop settings written by other raw developers (interchange; see docs/xmp-interop.md).
     ("crs", CRS_NS),
     // Read-only: face/pet/focus regions written by Lightroom, digiKam, Picasa and others (MWG Region
@@ -696,10 +702,11 @@ pub fn write_xmp_lc(meta: &Metadata, lc: &[(&str, &str)]) -> String {
 
     let mut x = String::new();
     x.push_str("<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n");
-    x.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"LightCraft\">\n");
+    x.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Freehold Light\">\n");
     x.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
     x.push_str("  <rdf:Description rdf:about=\"\"");
-    for (p, u) in NAMESPACES.iter().skip(2).filter(|(p, _)| *p != "crs") {
+    for (p, u) in NAMESPACES.iter().skip(2).filter(|(p, u)| *p != "crs" && *u != OLD_LC_NS) {
+        let p: &str = if *u == LC_NS { LC_PREFIX } else { *p };
         x.push_str(&format!("\n    xmlns:{p}=\"{u}\""));
     }
     x.push_str(">\n");
@@ -709,7 +716,7 @@ pub fn write_xmp_lc(meta: &Metadata, lc: &[(&str, &str)]) -> String {
     for (k, v) in lc {
         if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             // element content: quotes needn't be escaped, which keeps the JSON readable
-            x.push_str(&format!("   <lc:{k}>{}</lc:{k}>\n", partial_escape(xml_safe(v))));
+            x.push_str(&format!("   <{LC_PREFIX}:{k}>{}</{LC_PREFIX}:{k}>\n", partial_escape(xml_safe(v))));
         }
     }
     let array = |x: &mut String, k: &str, kind: &str, items: &[String], lang: bool| {

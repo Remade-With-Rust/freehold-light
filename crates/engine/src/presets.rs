@@ -12,9 +12,13 @@ use serde_json::{Value, json};
 use crate::Session;
 
 /// File extension of LightCraft preset files.
-pub const LCPRESET_EXT: &str = "lcpreset";
+pub const LCPRESET_EXT: &str = "free-light-preset";
+/// The extension the old app saved presets under. Still read; never written.
+pub const OLD_LCPRESET_EXT: &str = "lcpreset";
 /// The `format` tag of a `.lcpreset` file.
-pub const LCPRESET_FORMAT: &str = "lightcraft.preset";
+pub const LCPRESET_FORMAT: &str = "freehold-light.preset";
+/// The `format` tag the old app wrote. Still read; never written.
+pub const OLD_LCPRESET_FORMAT: &str = "lightcraft.preset";
 
 /// A `.lcpreset` file: one or more presets with their groups.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -118,14 +122,14 @@ pub fn parse_preset_file(name: &str, bytes: &[u8]) -> Result<Vec<Preset>, String
     let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let text = String::from_utf8_lossy(bytes);
     let text = text.trim_start_matches('\u{feff}');
-    if ext == "xmp" || (ext != LCPRESET_EXT && text.trim_start().starts_with('<')) {
+    if ext == "xmp" || (ext != LCPRESET_EXT && ext != OLD_LCPRESET_EXT && text.trim_start().starts_with('<')) {
         return crate::crs::preset_from_xmp(text, &stem).map(|p| vec![p]).ok_or_else(|| "no develop settings in this XMP file".into());
     }
     let v: Value = serde_json::from_str(text).map_err(|e| format!("not a preset file: {e}"))?;
     let list = match &v {
         Value::Object(o) if o.contains_key("presets") => {
             let f: PresetFile = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
-            if f.format != LCPRESET_FORMAT {
+            if f.format != LCPRESET_FORMAT && f.format != OLD_LCPRESET_FORMAT {
                 return Err(format!("unknown preset format `{}`", f.format));
             }
             f.presets
@@ -156,7 +160,10 @@ pub fn parse_preset_file(name: &str, bytes: &[u8]) -> Result<Vec<Preset>, String
 pub fn expand_preset_paths(paths: &[String]) -> Vec<String> {
     let preset_file = |p: &Path| {
         let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        ext == LCPRESET_EXT || ["xmp", "lrtemplate", "zip", "lmp", "mplumpack", crate::cmd::mask_effect_files::EFFECT_EXT].contains(&ext.as_str())
+        ext == LCPRESET_EXT
+            || ext == OLD_LCPRESET_EXT
+            || ext == crate::cmd::mask_effect_files::OLD_EFFECT_EXT
+            || ["xmp", "lrtemplate", "zip", "lmp", "mplumpack", crate::cmd::mask_effect_files::EFFECT_EXT].contains(&ext.as_str())
     };
     let mut out = Vec::new();
     for p in paths {
@@ -683,9 +690,9 @@ mod tests {
         let path = d.join("mine");
         let r = s.execute("preset.export", &json!({"path": path.to_string_lossy()})).unwrap();
         assert_eq!(r["count"], 2);
-        let file = d.join("mine.lcpreset");
+        let file = d.join("mine.free-light-preset");
         assert!(file.is_file());
-        let one = d.join("travel.lcpreset");
+        let one = d.join("travel.free-light-preset");
         s.execute("preset.export", &json!({"path": one.to_string_lossy(), "group": "Travel"})).unwrap();
         assert!(s.execute("preset.export", &json!({"path": one.to_string_lossy(), "group": "Nope"})).is_err());
 
@@ -711,9 +718,9 @@ mod tests {
         let builtin = builtin().remove(0);
         let mut clash = builtin.clone();
         clash.settings = json!({"light": {"exposure": 1.0}});
-        std::fs::write(d.join("a.lcpreset"), serde_json::to_string(&clash).unwrap()).unwrap();
-        std::fs::write(d.join("b.lcpreset"), "{not json").unwrap();
-        std::fs::write(d.join("c.lcpreset"), r#"{"format": "other", "version": 1, "presets": []}"#).unwrap();
+        std::fs::write(d.join("a.free-light-preset"), serde_json::to_string(&clash).unwrap()).unwrap();
+        std::fs::write(d.join("b.free-light-preset"), "{not json").unwrap();
+        std::fs::write(d.join("c.free-light-preset"), r#"{"format": "other", "version": 1, "presets": []}"#).unwrap();
         std::fs::write(d.join("notes.txt"), "ignored inside folders").unwrap();
         let mut s = Session::new();
         let r = s.execute("preset.import", &json!({"paths": [d.to_string_lossy()]})).unwrap();

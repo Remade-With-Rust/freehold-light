@@ -58,9 +58,9 @@ impl PickRequest {
 }
 
 /// What File ▸ Import Profiles & Presets… opens.
-pub const PRESET_EXTENSIONS: &[&str] = &["lcpreset", "xmp", "lrtemplate", "zip", "dng", "lmp", "mplumpack", "cube", "dcp", "lceffect"];
+pub const PRESET_EXTENSIONS: &[&str] = &["free-light-preset", "lcpreset", "xmp", "lrtemplate", "zip", "dng", "lmp", "mplumpack", "cube", "dcp", "free-light-effect", "lceffect"];
 /// What Import Point Curve Presets… opens.
-pub const CURVE_PRESET_EXTENSIONS: &[&str] = &["lccurve", "json"];
+pub const CURVE_PRESET_EXTENSIONS: &[&str] = &["free-light-curve", "lccurve", "json"];
 
 /// The host's dialog starter: shows the request without blocking and answers through the
 /// channel with the chosen paths (none = cancelled). `Err` when no dialog could be started.
@@ -276,9 +276,9 @@ mod tests {
         h.app.run("file.exportPresets", json!({"group": "Mine"})).unwrap();
         let req = asked.lock().unwrap().last().map(|(r, _)| r.clone()).unwrap();
         assert_eq!(req.kind, PickKind::Save);
-        assert_eq!(req.file_name.as_deref(), Some("Mine.lcpreset"));
-        let p = with_answer(&json!({"group": "Mine"}), "path", PickKind::Save, &["/tmp/Mine.lcpreset".to_string(), "/tmp/other".to_string()]);
-        assert_eq!(p, json!({"group": "Mine", "path": "/tmp/Mine.lcpreset"}));
+        assert_eq!(req.file_name.as_deref(), Some("Mine.free-light-preset"));
+        let p = with_answer(&json!({"group": "Mine"}), "path", PickKind::Save, &["/tmp/Mine.free-light-preset".to_string(), "/tmp/other".to_string()]);
+        assert_eq!(p, json!({"group": "Mine", "path": "/tmp/Mine.free-light-preset"}));
         assert_eq!(with_answer(&Value::Null, "paths", PickKind::Files, &["a".to_string(), "b".to_string()]), json!({"paths": ["a", "b"]}));
         let _ = std::fs::remove_dir_all(&dir);
     }

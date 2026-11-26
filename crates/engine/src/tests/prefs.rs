@@ -260,7 +260,7 @@ fn curve_presets_save_apply_export_import_and_persist() {
         let r = s.execute("curve.exportPresets", &json!({"path": file.to_string_lossy()})).unwrap();
         assert_eq!(r["count"], 1);
         let path = r["path"].as_str().unwrap().to_string();
-        assert!(path.ends_with(".lccurve"));
+        assert!(path.ends_with(".free-light-curve"));
         assert!(s.execute("curve.deletePreset", &json!({"name": "Medium Contrast"})).is_err());
         s.execute("curve.deletePreset", &json!({"name": "faded red"})).unwrap();
         assert!(s.curve_presets.is_empty());
@@ -322,7 +322,7 @@ fn mask_effects_import_apply_save_export_and_persist() {
         let r = s.execute("mask.exportEffects", &json!({"path": lib.join("out").join("mine").to_string_lossy()})).unwrap();
         assert_eq!(r["count"], 2);
         let path = r["path"].as_str().unwrap().to_string();
-        assert!(path.ends_with(".lceffect"));
+        assert!(path.ends_with(".free-light-effect"));
         s.execute("mask.deleteEffect", &json!({"name": "brighten + dehaze"})).unwrap();
         assert!(s.execute("mask.deleteEffect", &json!({"name": "brighten + dehaze"})).is_err());
         let r = s.execute("mask.importEffects", &json!({"path": path})).unwrap();

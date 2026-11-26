@@ -359,10 +359,10 @@ fn templates_export_to_a_file_and_import_from_one() {
     // the extension is added when the path has none
     let r = run(&mut s, "print.template.export", json!({"name": "proofs", "path": dir.join("proofs").to_string_lossy()}));
     assert_eq!(r["name"], "Proofs");
-    let file = dir.join("proofs.lcprint");
+    let file = dir.join("proofs.free-light-print");
     assert_eq!(r["path"], file.to_string_lossy().as_ref());
     let doc: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!((doc["format"].as_str(), doc["version"].as_u64(), doc["name"].as_str()), (Some("lightcraft.printTemplate"), Some(1), Some("Proofs")));
+    assert_eq!((doc["format"].as_str(), doc["version"].as_u64(), doc["name"].as_str()), (Some("freehold-light.printTemplate"), Some(1), Some("Proofs")));
 
     // into the same library: the name is taken, so the copy is renamed
     let r = run(&mut s, "print.template.import", json!({"path": file.to_string_lossy()}));
@@ -380,15 +380,15 @@ fn templates_export_to_a_file_and_import_from_one() {
     assert_eq!(g["settings"]["page"]["background"], json!([5, 6, 7]));
 
     // refusals leave the templates as they were
-    let bad_file = dir.join("bad.lcprint");
+    let bad_file = dir.join("bad.free-light-print");
     std::fs::write(&bad_file, br#"{"format": "lightcraft.printTemplate", "version": 1, "name": "Bad", "settings": {"layout": {"pages": 0}}}"#)
         .unwrap();
-    let huge = dir.join("huge.lcprint");
+    let huge = dir.join("huge.free-light-print");
     std::fs::write(&huge, vec![b' '; crate::print::template::MAX_FILE as usize + 1]).unwrap();
     for (p, why) in [
         (json!({}), "missing `path`"),
         (json!({"path": "  "}), "missing `path`"),
-        (json!({"path": dir.join("absent.lcprint").to_string_lossy()}), "absent.lcprint"),
+        (json!({"path": dir.join("absent.free-light-print").to_string_lossy()}), "absent.free-light-print"),
         (json!({"path": dir.to_string_lossy()}), "not a file"),
         (json!({"path": huge.to_string_lossy()}), "too large"),
         (json!({"path": bad_file.to_string_lossy()}), "template `Bad`"),
@@ -400,7 +400,7 @@ fn templates_export_to_a_file_and_import_from_one() {
     assert!(fails(&mut s, "print.template.export", json!({"name": "Nope", "path": dir.join("x").to_string_lossy()})).contains("no print template"));
     assert!(fails(&mut s, "print.template.export", json!({"name": "Proofs"})).contains("missing `path`"));
     assert!(fails(&mut s, "print.template.export", json!({"path": dir.join("x").to_string_lossy()})).contains("missing `name`"));
-    assert!(!dir.join("x.lcprint").exists());
+    assert!(!dir.join("x.free-light-print").exists());
 
     // a full list takes no more
     while s.print_templates.len() < crate::print::template::MAX_TEMPLATES {
@@ -445,7 +445,7 @@ fn template_changes_that_cant_be_saved_are_undone() {
     let names = |s: &Session| s.print_templates.iter().map(|t| (t.name.clone(), t.settings.clone())).collect::<Vec<_>>();
     let kept = names(&s);
     let scratch = Scratch::new("unsaved");
-    let file = scratch.0.join("proofs.lcprint");
+    let file = scratch.0.join("proofs.free-light-print");
     run(&mut s, "print.template.export", json!({"name": "Proofs", "path": file.to_string_lossy()}));
 
     run(&mut s, "print.set", json!({"layout": {"style": "contactSheet"}}));

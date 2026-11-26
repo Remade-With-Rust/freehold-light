@@ -31,9 +31,13 @@ pub const MAX_NAME: usize = 80;
 /// Most templates kept.
 pub const MAX_TEMPLATES: usize = 200;
 /// File extension of an exported print template (JSON).
-pub const FILE_EXT: &str = "lcprint";
+pub const FILE_EXT: &str = "free-light-print";
+/// The extension the old app saved print templates under. Still read; never written.
+pub const OLD_FILE_EXT: &str = "lcprint";
 /// `format` tag of an exported print template file.
-const FILE_FORMAT: &str = "lightcraft.printTemplate";
+const FILE_FORMAT: &str = "freehold-light.printTemplate";
+/// The `format` tag the old app wrote. Still read; never written.
+const OLD_FILE_FORMAT: &str = "lightcraft.printTemplate";
 /// Version of the template file this build writes and the newest it reads.
 const FILE_VERSION: u64 = 1;
 /// Largest template file read, bytes.
@@ -96,12 +100,12 @@ impl PrintTemplate {
             return Err(format!("{} bytes is too large for a print template (at most {} KB)", bytes.len(), MAX_FILE / 1024));
         }
         let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| format!("not a print template file: {e}"))?;
-        if v.get("format").and_then(serde_json::Value::as_str) != Some(FILE_FORMAT) {
+        if !matches!(v.get("format").and_then(serde_json::Value::as_str), Some(FILE_FORMAT | OLD_FILE_FORMAT)) {
             return Err(format!("not a print template file (`format` is not \"{FILE_FORMAT}\")"));
         }
         match v.get("version").and_then(serde_json::Value::as_u64) {
             Some(1..=FILE_VERSION) => {}
-            Some(n) => return Err(format!("print template file version {n} is not one this version of LightCraft reads (1 to {FILE_VERSION})")),
+            Some(n) => return Err(format!("print template file version {n} is not one this version of Freehold Light reads (1 to {FILE_VERSION})")),
             None => return Err("a print template file needs a `version` number".into()),
         }
         let name = clean_name(v.get("name").and_then(serde_json::Value::as_str).ok_or("a print template file needs a `name`")?)?;

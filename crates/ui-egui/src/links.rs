@@ -1,31 +1,15 @@
-//! Community and project links (Help menu, About dialog, top-bar Discord button).
+//! Help links (Help menu, About). Freehold: upstream's Discord, website, repository and other-apps links
+//! are gone; what is left points at Freehold's help and problem-report pages.
 
-/// The app's id in ArtCraft URLs.
-pub const APP: &str = "lightcraft";
-/// The ArtCraft community Discord.
-pub const DISCORD: &str = "https://discord.gg/artcraft";
-/// The ArtCraft website.
-pub const WEBSITE: &str = "https://getartcraft.com";
-/// This app's page on the ArtCraft website.
-pub const APP_PAGE: &str = "https://getartcraft.com/apps/lightcraft";
-/// This app's source repository.
-pub const GITHUB: &str = "https://github.com/storytold/lightcraft";
+/// Freehold's help page.
+pub const HELP: &str = "https://mata.network/help";
+/// Where problems are reported.
+pub const FEEDBACK: &str = "https://mata.network/help";
+/// The page a link command falls back to.
+pub const WEBSITE: &str = HELP;
 
 /// (UI command id, menu label, URL) for each link, in Help-menu order.
-/// The user documentation (docs/ in the repository).
-pub const HELP: &str = "https://github.com/storytold/lightcraft/tree/main/docs";
-
-pub const LINKS: &[(&str, &str, &str)] = &[
-    ("app.help", "LightCraft Help", HELP),
-    ("app.discord", "Join the ArtCraft Discord…", DISCORD),
-    ("app.website", "LightCraft Website", APP_PAGE),
-    ("app.github", "LightCraft on GitHub", GITHUB),
-    ("app.artcraft", "ArtCraft Website", WEBSITE),
-    ("app.feedback", "Send Feedback…", FEEDBACK),
-];
-
-/// Where feedback and bug reports go.
-pub const FEEDBACK: &str = "https://github.com/storytold/lightcraft/issues/new";
+pub const LINKS: &[(&str, &str, &str)] = &[("app.help", "Freehold Light Help", HELP), ("app.feedback", "Send Feedback…", FEEDBACK)];
 
 /// The URL behind a link command id.
 pub fn url_of(cmd: &str) -> Option<&'static str> {
@@ -44,13 +28,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn links_are_https_and_name_this_app() {
+    fn links_are_https_and_freeholds_own() {
         for (id, label, url) in LINKS {
             assert!(url.starts_with("https://"), "{id}");
             assert!(!label.is_empty());
             assert_eq!(url_of(id), Some(*url));
+            for word in [concat!("art", "craft"), concat!("dis", "cord"), concat!("story", "told")] {
+                assert!(!url.to_lowercase().contains(word) && !label.to_lowercase().contains(word), "{id}: {url} {label}");
+            }
         }
-        assert!(APP_PAGE.ends_with(&format!("/apps/{APP}")));
-        assert!(GITHUB.ends_with(&format!("/storytold/{APP}")));
+        assert!(url_of(concat!("app.dis", "cord")).is_none());
     }
 }
