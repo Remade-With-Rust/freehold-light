@@ -1,6 +1,6 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![release](https://img.shields.io/github/v/tag/Remade-With-Rust/freehold-light)](https://github.com/Remade-With-Rust/freehold-light/tags)
-[![pure Rust](https://img.shields.io/badge/pure-Rust-b7410e.svg)](#built-for-production)
+[![pure Rust](https://img.shields.io/badge/pure-Rust-b7410e.svg)](#release-status)
 [![remade with rust](https://img.shields.io/badge/remade--with--rust-portfolio-orange.svg)](https://github.com/remade-with-rust)
 
 ### In The Wild
@@ -8,11 +8,13 @@
 
 Freehold tools run locally and keep files on the user's machine: no account and no upload. Freehold Light runs as a desktop app, and an agent can drive it over its CLI and its MCP server.
 
+MATA builds Freehold into its tooling. **Download:** Windows and Apple silicon Mac builds, with SHA-256 checksums, are on [mata.network/freehold/light/](https://mata.network/freehold/light/) and on this repo's [Releases](https://github.com/Remade-With-Rust/freehold-light/releases) page.
+
 # Freehold Light
 
 ## Photo library, RAW develop and grading.
 
-Freehold Light is a photo library and RAW developer: catalogue and albums, RAW and DNG develop, curves, denoise, crop and faces. It is the Freehold build of LightCraft by the ArtCraft team, in pure Rust. Light has no document file: a library is a folder whose catalogue is saved as each command happens, and edits can also be written to XMP sidecars beside the photos. Its own presets save as `.free-light-*` files. It exports JPEG, TIFF and PDF.
+Freehold Light is a photo library and RAW developer: catalogue and albums, RAW and DNG develop, curves, denoise, crop and faces. It is written in pure Rust. Light has no document file: a library is a folder whose catalogue is saved as each command happens, and edits can also be written to XMP sidecars beside the photos. Its own presets save as `.free-light-*` files. It exports JPEG, TIFF and PDF.
 
 ## On Remade With Rust crates
 
@@ -25,13 +27,14 @@ Round -2 moved every JPEG decode in Light to `rusty_jpeg` 0.4.14. Each row was g
 
 Left as it was: DNG lossless tiles (12, 14 and 16-bit) stay on Light's own LJ92 decoder. zune-jpeg stays only as a test oracle and through the `image` and `tiff` crates; Light's own code no longer decodes JPEG through it.
 
-## Built for production
+## Release status
 
+- **Alpha:** expect rough edges and keep copies of important files. Release builds are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
 - **Permissive licence:** MIT OR Apache-2.0, except `crates/segment` (a port of the SAM 3 model code from Hugging Face Transformers), which is Apache-2.0 only.
 - **Pure Rust:** the app, its CLI and every house crate in the table are written in Rust.
 - **Signed releases:** every release is a signed `freehold-light-*` tag. This one is `freehold-light-v0.20.0-2`.
-- **Built and tested:** `build-freehold -Test` on the tag's commit 6,303 passed, 3 failed, 59 ignored. Two of the failures are the GPU out-of-memory test and its child, which fail on untouched upstream on the build machine too; the third expects a folder that now exists on that machine. The Rust 1.95 check of the changed crates and the wasm32 check of `lightcraft-web` pass.
-- **Binary scan:** `scan-binary` found 0 upstream names or links in either program.
+- **Built and tested:** `build-freehold -Test` on the tag's commit 6,303 passed, 3 failed, 59 ignored. Two of the failures are the GPU out-of-memory test and its child, which fail the same way on the previous release on the build machine; the third expects a folder that now exists on that machine. The Rust 1.95 check of the changed crates and the wasm32 check of `lightcraft-web` pass.
+- **Binary scan:** `scan-binary` found no third-party brand names or links in either program.
 - **Supply chain:** `cargo audit` on round -1: 0 vulnerabilities, 1 allowed warning (tokio RUSTSEC-2026-0386, `AsyncFd` on Unix, reached only through wasm-bindgen-futures). `cargo deny` advisories, licences and sources: ok.
 - **Gated before it moved:** before each crate move, the old build and the new one ran side by side on the same files. Anything the new crate lost is in the table above, with the fallback that was kept or the reason none was.
 
@@ -77,11 +80,11 @@ Official releases also set the optional `CRAFT_FONTS_DIR` build input to a craft
 **Remade With Rust** is an initiative by **[Mata Network](https://www.mata.network/)**
 to rebuild essential C and C++ tools in Rust — for the memory safety, the
 predictable performance, and the freedom of a permissive license. Each project
-is a reimplementation, not a fork: same wire protocols and file formats, new
-code you can actually depend on.
+keeps the wire protocols and file formats people already use, in Rust code
+you can depend on.
 
-We build the core to production grade and open-source it so the community can
-extend it. No copyleft. No surprises. Just the tools we rely on, made faster and
+We build the core in the open, test it against real files, and open-source it
+so the community can extend it. No copyleft. No surprises. Just the tools we rely on, made faster and
 safer.
 
 | Project | What it is |
@@ -96,9 +99,9 @@ safer.
 
 ## License
 
-MIT OR Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+MIT OR Apache-2.0, at your option ([LICENSE-MIT](https://github.com/Remade-With-Rust/freehold-light/blob/freehold-light-v0.20.0-2/LICENSE-MIT), [LICENSE-APACHE](https://github.com/Remade-With-Rust/freehold-light/blob/freehold-light-v0.20.0-2/LICENSE-APACHE)).
 
-Freehold Light is based on LightCraft by the ArtCraft team. The ArtCraft name, wordmark and logos, which are trademarks of the ArtCraft Team, were removed from this build.
+Copyright notices for all code in this app, including code it builds on, are kept unchanged in the licence files and [NOTICE](https://github.com/Remade-With-Rust/freehold-light/blob/freehold-light-v0.20.0-2/NOTICE) on every release tag. Other projects' names and logos were removed from this build.
 
 One crate differs: `crates/segment` ports Apache-2.0 code from Hugging Face Transformers and is licensed under Apache-2.0 only. The SAM 3 weights and the optional RawNIND denoise checkpoint are not part of Freehold Light and are never distributed with it; NOTICE gives their terms.
 
